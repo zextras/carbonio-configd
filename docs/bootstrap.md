@@ -111,7 +111,7 @@ comma-separated in the environment and in `--set`. Booleans accept
 | `store.mysql_memory_percent` | `MYSQLMEMORYPERCENT` | `30` | |
 | `store.virus_quarantine_account` | `VIRUSQUARANTINE` | `virus-quarantine.<random>@<domain>` | appserver |
 | `store.ports.{imap,imaps,pop3,pop3s,http,https}` | `IMAPPORT` ... `HTTPSPORT` | `7143 7993 7110 7995 8080 8443` (mailboxd runs as zextras and cannot bind ports below 1024) | |
-| `proxy.mode` | `PROXYMODE` | `https` (`https`, `redirect`) | |
+| `proxy.mode` | `PROXYMODE` | unset: the proxy inherits `zimbraReverseProxyMailMode` from the global config (`redirect`); set (`https`, `redirect`), it is stored on the server only when it differs from the global value, as in `setup.pl` | |
 | `proxy.mail_enabled`, `proxy.web_enabled` | `MAILPROXY`, `HTTPPROXY` | `true` on a proxy | |
 | `proxy.strict_server_name` | `STRICTSERVERNAMEENABLED` (only `yes` is true, as in `setup.pl`) | `false` | |
 | `proxy.ports.{imap,imaps,pop3,pop3s,http,https}` | `IMAPPROXYPORT` ... `HTTPSPROXYPORT` | `143 993 110 995 80 443` (the proxy, on this node or another) | |

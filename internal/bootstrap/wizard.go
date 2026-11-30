@@ -87,7 +87,7 @@ var questions = []question{
 	{keyAdminPassword, "Administrator password", func(c *Config) bool { return c.Admin.Create }},
 	{keyMtaMyNetworks, "Trusted networks (comma-separated)", role(RoleMTA)},
 	{keyStoreSMTPHost, "SMTP host the mailbox relays to", role(RoleAppserver)},
-	{keyProxyMode, "Proxy mode (https, redirect)", role(RoleProxy)},
+	{keyProxyMode, "Proxy mode (https, redirect; Enter: inherit the global config)", role(RoleProxy)},
 	{keyStartServices, "Start the services when done", nil},
 }
 

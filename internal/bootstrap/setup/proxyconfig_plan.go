@@ -160,20 +160,14 @@ func (p *pcPlanner) plan() ([]pcCmd, error) {
 }
 
 // modes is getMailMode (zmproxyconfig 781-812): the proxy and the store mail
-// mode. With SSL to the upstream the store is https or both and the proxy
-// defaults to https; without it the store is http.
+// mode. With SSL to the upstream the store is https or both; without it the
+// store is http. The proxy mode is -x; without -x it is empty and the server
+// is left to inherit zimbraReverseProxyMailMode from the global config.
 func (p *pcPlanner) modes() (proxyMode, storeMode string) {
-	proxyMode = pcModeHTTP
-	if p.o.Mode != "" {
-		proxyMode = p.o.Mode
-	}
+	proxyMode = p.o.Mode
 
 	if p.ssl != srvTrueUpper {
 		return proxyMode, pcModeHTTP
-	}
-
-	if p.o.Mode == "" {
-		proxyMode = pcModeHTTPS
 	}
 
 	if p.mode == pcModeHTTP || p.mode == pcModeBoth {
@@ -181,6 +175,15 @@ func (p *pcPlanner) modes() (proxyMode, storeMode string) {
 	}
 
 	return proxyMode, pcModeHTTPS
+}
+
+// proxyModePair sets the proxy mail mode when -x gave one.
+func proxyModePair(proxyMode string) pcCmd {
+	if proxyMode == "" {
+		return nil
+	}
+
+	return pcPair(pcAttrProxyMailMode, proxyMode)
 }
 
 func (p *pcPlanner) sslCmd() []pcCmd {
@@ -264,7 +267,7 @@ func (p *pcPlanner) enableBoth() ([]pcCmd, error) {
 		proxyMode, storeMode := p.modes()
 
 		cmds = append(cmds, pcJoin(pcPair(pcAttrReferMode, "reverse-proxied"), p.pp.web(),
-			pcPair(pcAttrMailMode, storeMode), pcPair(pcAttrProxyMailMode, proxyMode),
+			pcPair(pcAttrMailMode, storeMode), proxyModePair(proxyMode),
 			pcPair(pcAttrLookupTarget, srvTrueUpper), pcPair(pcAttrHTTPEnabled, srvTrueUpper)))
 		cmds = append(cmds, p.adminCmds(false)...)
 	}
@@ -309,7 +312,7 @@ func (p *pcPlanner) enableProxy() ([]pcCmd, error) {
 	if p.o.Web {
 		proxyMode, _ := p.modes()
 
-		cmds = append(cmds, pcJoin(p.pp.web(), pcPair(pcAttrProxyMailMode, proxyMode),
+		cmds = append(cmds, pcJoin(p.pp.web(), proxyModePair(proxyMode),
 			pcPair(pcAttrHTTPEnabled, srvTrueUpper)))
 		cmds = append(cmds, p.adminCmds(false)...)
 	}

@@ -92,7 +92,7 @@ var fieldMeta = withPortMeta(map[string]meta{
 	"store.ham_account":              {"Ham account", "Mailbox users move wrongly flagged mail to for training."},
 	"store.virus_quarantine_account": {"Virus quarantine account", "Mailbox that receives quarantined messages."},
 
-	"proxy.mode":               {"Proxy mode", "https: encrypted only; redirect: http redirects to https."},
+	"proxy.mode":               {"Proxy mode", "https: encrypted only; redirect: http redirects to https; empty: inherit the global config (redirect)."},
 	"proxy.mail_enabled":       {"Mail proxy", "Proxy IMAP and POP3."},
 	"proxy.web_enabled":        {"Web proxy", "Proxy the web client."},
 	"proxy.strict_server_name": {"Strict server name", "Reject requests for unknown virtual hosts."},
