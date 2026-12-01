@@ -171,10 +171,20 @@ func TestGetProxiesForHost_Error(t *testing.T) {
 	assert.Contains(t, err.Error(), "lookup designated proxies")
 }
 
+func globalEntry(attrs map[string][]string) *ldap.Entry {
+	entry := &ldap.Entry{DN: globalConfigDN}
+	for name, values := range attrs {
+		entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: name, Values: values})
+	}
+
+	return entry
+}
+
 func TestReadProxySettings(t *testing.T) {
 	tests := []struct {
 		name      string
 		attrs     map[string][]string
+		global    map[string][]string
 		wantMode  string
 		wantValid bool
 		wantTrue  bool
@@ -200,12 +210,25 @@ func TestReadProxySettings(t *testing.T) {
 			attrs:    map[string][]string{attrReverseProxyMailMode: {"http"}},
 			wantMode: "http", wantValid: false, wantTrue: false,
 		},
+		{
+			// A proxy bootstrapped without a server mail mode inherits the global one.
+			name:     "mail mode inherited from the global config",
+			attrs:    map[string][]string{attrReverseProxySSLToUp: {"TRUE"}},
+			global:   map[string][]string{attrReverseProxyMailMode: {"redirect"}, attrReverseProxySSLToUp: {"FALSE"}},
+			wantMode: "redirect", wantValid: true, wantTrue: true,
+		},
+		{
+			name:     "both inherited from the global config",
+			global:   map[string][]string{attrReverseProxyMailMode: {"redirect"}, attrReverseProxySSLToUp: {"TRUE"}},
+			wantMode: "redirect", wantValid: true, wantTrue: true,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := &stubLDAP{entries: map[string]*ldap.Entry{
 				"cn=proxy1.example.com,cn=servers,cn=zimbra": serverEntry("proxy1.example.com", tt.attrs),
+				globalConfigDN: globalEntry(tt.global),
 			}}
 
 			s, err := ReadProxySettings(context.Background(), stub, "proxy1.example.com")
@@ -224,6 +247,16 @@ func TestReadProxySettings_Error(t *testing.T) {
 	_, err := ReadProxySettings(context.Background(), stub, "proxy1.example.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read proxy settings for proxy1.example.com")
+}
+
+func TestReadProxySettings_GlobalError(t *testing.T) {
+	stub := &stubLDAP{entries: map[string]*ldap.Entry{
+		"cn=proxy1.example.com,cn=servers,cn=zimbra": serverEntry("proxy1.example.com", nil),
+	}}
+
+	_, err := ReadProxySettings(context.Background(), stub, "proxy1.example.com")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read global proxy settings for proxy1.example.com")
 }
 
 func TestSetMailMode(t *testing.T) {

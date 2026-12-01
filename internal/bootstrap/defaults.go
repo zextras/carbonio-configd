@@ -119,8 +119,9 @@ func (r *Resolved) defaultSteps(host Host) []defaultStep {
 
 	steps = append(steps, portSteps("store.ports.", storePorts)...)
 
+	// proxy.mode has no default: unset, the proxy server inherits
+	// zimbraReverseProxyMailMode from the global config ("redirect").
 	steps = append(steps, []defaultStep{
-		{keyProxyMode, SourceDefault, constant("https")},
 		{keyProxyMailEnabled, SourceDefault, hasRole(c, RoleProxy)},
 		{keyProxyWebEnabled, SourceDefault, hasRole(c, RoleProxy)},
 		{keyProxyStrictServerName, SourceDefault, constant("false")},

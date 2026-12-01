@@ -585,10 +585,56 @@ func srvProxyConfig(e *Env, mail, web srvToggle) error {
 	}
 
 	if web != srvLeave {
-		sets = append(sets, srvWebProxyOptions(e, web == srvOn))
+		o := srvWebProxyOptions(e, web == srvOn)
+		if web == srvOn {
+			o.Mode = srvProxyMode(e)
+		}
+
+		sets = append(sets, o)
 	}
 
 	return proxyConfigStep(e, sets...)
+}
+
+// srvProxyMode is setup.pl proxyModeArg: the -x of the web proxy.
+// zimbraReverseProxyMailMode is a server attribute inherited from the global
+// config ("redirect"). proxy.mode is set on the server only when it differs
+// from the global value; otherwise -x is left out and a value the server holds
+// is removed, so the proxy follows the global config. When LDAP cannot be read
+// proxy.mode is passed as given.
+func srvProxyMode(e *Env) string {
+	mode, host := e.Cfg.Proxy.Mode, srvHost(e)
+
+	dir, err := srvOpenDir(e)
+	if err != nil {
+		e.Log.Warn("Cannot read the proxy mail mode of the global config: %v", err)
+
+		return mode
+	}
+
+	defer func() { _ = dir.Close() }()
+
+	global, err := dir.Global()
+	if err != nil {
+		e.Log.Warn("Cannot read the proxy mail mode of the global config: %v", err)
+
+		return mode
+	}
+
+	inherited := global.first(pcAttrProxyMailMode)
+	if mode != "" && mode != inherited {
+		return mode
+	}
+
+	if server, found, err := dir.Server(host); err == nil && found && server.first(pcAttrProxyMailMode) != "" {
+		e.Log.Detail("Removing %s from %s: it inherits %s from the global config", pcAttrProxyMailMode, host, inherited)
+
+		if err := e.Prov("ms", host, pcAttrProxyMailMode, ""); err != nil {
+			e.Log.Warn("Cannot remove %s from %s: %v", pcAttrProxyMailMode, host, err)
+		}
+	}
+
+	return ""
 }
 
 func srvOnIf(b bool) srvToggle {

@@ -244,7 +244,8 @@ func TestProxyConfig_AttributesPerMode(t *testing.T) {
 			wantAdded: true,
 		},
 		{
-			// 781-812: SSL to the upstream and an https store stay https; an unset -x gives an https proxy.
+			// 781-812: SSL to the upstream and an https store stay https. An unset -x
+			// leaves the proxy mail mode off the server, which inherits the global one.
 			name: "enable web, upstream SSL, https store, default proxy mode",
 			sc: pcScenario{
 				server:    pcEnt("zimbraServiceEnabled", "mailbox", "zimbraServiceEnabled", "proxy", "zimbraMailMode", "https"),
@@ -253,9 +254,9 @@ func TestProxyConfig_AttributesPerMode(t *testing.T) {
 			args: "-U -w -e -o -H " + pcTestHost,
 			want: pcMerge(pcWebPorts("8080:80:8443:443"), map[string]string{
 				// zimbraMailMode https is what the server stores already.
-				"zimbraMailReferMode":        "reverse-proxied",
-				"zimbraReverseProxyMailMode": "https", "zimbraReverseProxyLookupTarget": "TRUE",
-				"zimbraReverseProxyHttpEnabled": "TRUE", "zimbraReverseProxySSLToUpstreamEnabled": "TRUE",
+				"zimbraMailReferMode":            "reverse-proxied",
+				"zimbraReverseProxyLookupTarget": "TRUE",
+				"zimbraReverseProxyHttpEnabled":  "TRUE", "zimbraReverseProxySSLToUpstreamEnabled": "TRUE",
 			}),
 		},
 		{
@@ -747,6 +748,20 @@ func TestProxyConfig_ProxyMailModeOutsideTheEnumFailsItsCommand(t *testing.T) {
 		"-u -w -e -o -x both -a 8080:80:8443:443 -H "+pcTestHost)
 	assert.Zero(t, r.code, r.err)
 	assert.Equal(t, "both", r.replaced(t)["zimbraReverseProxyMailMode"])
+}
+
+// Enabling the web proxy without -x leaves zimbraReverseProxyMailMode off the
+// server, with or without SSL to the upstream, so the proxy inherits the
+// global mode ("redirect").
+func TestProxyConfig_EnableWebWithoutModeInheritsTheGlobalProxyMailMode(t *testing.T) {
+	for _, upstream := range []string{"-u", "-U"} {
+		r := pcRun(t, pcScenario{server: pcEnt("zimbraServiceEnabled", "proxy"), installed: pcProxyOnly},
+			upstream+" -w -e -o -a 8080:80:8443:443 -H "+pcTestHost)
+
+		assert.Zero(t, r.code, "%s: %s", upstream, r.err)
+		assert.NotContains(t, r.replaced(t), "zimbraReverseProxyMailMode", upstream)
+		assert.Equal(t, "TRUE", r.replaced(t)["zimbraReverseProxyHttpEnabled"], upstream)
+	}
 }
 
 // Perl line 36: the proxy mail mode starts as http, so -w -d on a proxy

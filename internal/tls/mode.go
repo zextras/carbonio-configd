@@ -46,6 +46,9 @@ type Mode string
 // zimbraBaseDN is the base DN for Zimbra LDAP entries.
 const zimbraBaseDN = "cn=zimbra"
 
+// globalConfigDN is the global config entry server attributes inherit from.
+const globalConfigDN = "cn=config," + zimbraBaseDN
+
 // Valid zimbraMailMode values.
 const (
 	ModeBoth     Mode = "both"
@@ -165,24 +168,40 @@ func GetProxiesForHost(ctx context.Context, c LDAPClient, host string) ([]string
 }
 
 // ReadProxySettings loads zimbraReverseProxyMailMode and
-// zimbraReverseProxySSLToUpstreamEnabled from a proxy server entry.
+// zimbraReverseProxySSLToUpstreamEnabled of a proxy server. An attribute the
+// server entry does not hold is inherited from the global config, as zmprov gs
+// (which the legacy script read) reported it.
 func ReadProxySettings(ctx context.Context, c LDAPClient, proxy string) (*ProxySettings, error) {
-	dn := ServerBackendDN(proxy, zimbraBaseDN)
+	attrs := []string{attrReverseProxyMailMode, attrReverseProxySSLToUp}
 
-	entry, err := c.GetEntry(ctx, dn, []string{
-		attrReverseProxyMailMode,
-		attrReverseProxySSLToUp,
-	})
+	entry, err := c.GetEntry(ctx, ServerBackendDN(proxy, zimbraBaseDN), attrs)
 	if err != nil {
 		return nil, fmt.Errorf("read proxy settings for %s: %w", proxy, err)
 	}
 
-	s := &ProxySettings{
-		Proxy:    proxy,
-		MailMode: strings.ToLower(entry.GetAttributeValue(attrReverseProxyMailMode)),
+	mailMode := entry.GetAttributeValue(attrReverseProxyMailMode)
+	sslup := entry.GetAttributeValue(attrReverseProxySSLToUp)
+
+	if mailMode == "" || sslup == "" {
+		global, err := c.GetEntry(ctx, globalConfigDN, attrs)
+		if err != nil {
+			return nil, fmt.Errorf("read global proxy settings for %s: %w", proxy, err)
+		}
+
+		if mailMode == "" {
+			mailMode = global.GetAttributeValue(attrReverseProxyMailMode)
+		}
+
+		if sslup == "" {
+			sslup = global.GetAttributeValue(attrReverseProxySSLToUp)
+		}
 	}
 
-	sslup := entry.GetAttributeValue(attrReverseProxySSLToUp)
+	s := &ProxySettings{
+		Proxy:    proxy,
+		MailMode: strings.ToLower(mailMode),
+	}
+
 	if sslup != "" {
 		s.SSLToUpstreamValid = true
 		s.SSLToUpstreamTrue = strings.EqualFold(sslup, "TRUE")

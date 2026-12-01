@@ -228,6 +228,64 @@ func TestSrvProxyPrefs_ProxyAttributes(t *testing.T) {
 	assert.True(t, e.Facts.Enabled["carbonio-proxy"])
 }
 
+// proxy.mode is set on the proxy server only when it differs from
+// the global zimbraReverseProxyMailMode; unset or equal, the server inherits
+// the global mode and a value it held is removed.
+func TestSrvProxyPrefs_ProxyMailModeInheritsTheGlobalConfig(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode, stored string
+		wantWrite    string // zimbraReverseProxyMailMode in the zmproxyconfig modify, "" for none
+		wantRemoved  bool
+	}{
+		"unset inherits":                   {mode: "", wantWrite: ""},
+		"equal to the global inherits":     {mode: "redirect", wantWrite: ""},
+		"stale server value removed":       {mode: "redirect", stored: "https", wantRemoved: true},
+		"unset removes a stale value":      {mode: "", stored: "https", wantRemoved: true},
+		"different from the global is set": {mode: "https", wantWrite: "https"},
+		// Already stored: zmproxyconfig writes only what changes, and it is not removed.
+		"different from the global is kept": {mode: "https", stored: "https"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := pcEnt("zimbraServiceEnabled", "proxy")
+			if tc.stored != "" {
+				server["zimbrareverseproxymailmode"] = []string{tc.stored}
+			}
+
+			dir := &srvFakeDir{
+				global:  srvEntry{"zimbrareverseproxymailmode": {"redirect"}},
+				servers: map[string]srvEntry{pcTestHost: server},
+			}
+			e, _, _ := srvTestEnv(t, dir)
+			w := pcUseFake(t, e, "")
+			srvEnabled(e, PkgCore, "carbonio-proxy")
+			e.Cfg.Host.RequireInterprocessSecurity = true
+			e.Cfg.Proxy.WebEnabled = true
+			e.Cfg.Proxy.Mode = tc.mode
+			e.Cfg.Store.Ports = bootstrap.StorePorts{IMAP: 7143, IMAPS: 7993, POP3: 7110, POP3S: 7995, HTTP: 8080, HTTPS: 8443}
+			e.Cfg.Proxy.Ports = bootstrap.ProxyPorts{IMAP: 143, IMAPS: 993, POP3: 110, POP3S: 995, HTTP: 80, HTTPS: 443}
+
+			if tc.stored != "" {
+				provTestLDAP().set(provServerDN(pcTestHost), "zimbraReverseProxyMailMode", tc.stored)
+			}
+
+			require.NoError(t, StepConfigSetProxyPrefs().Apply(e))
+
+			require.Len(t, w.writes, 1)
+			got, set := pcFlatten(w.writes[0].replace)["zimbraReverseProxyMailMode"]
+			assert.Equal(t, tc.wantWrite != "", set)
+			assert.Equal(t, tc.wantWrite, got)
+
+			stored := provTestLDAP().values(provServerDN(pcTestHost), "zimbraReverseProxyMailMode")
+			switch {
+			case tc.wantRemoved:
+				assert.Empty(t, stored)
+			case tc.stored != "":
+				assert.Equal(t, []string{tc.stored}, stored)
+			}
+		})
+	}
+}
+
 func TestSrvStoreDefaults_JoinsLookupTargetsOnlyWhenNoneExist(t *testing.T) {
 	for name, tc := range map[string]struct {
 		global  srvEntry
