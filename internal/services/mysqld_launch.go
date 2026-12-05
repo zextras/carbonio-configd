@@ -6,6 +6,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -97,8 +98,14 @@ func (c *Controller) antispamDBEnabled(ctx context.Context) bool {
 //	mysqld_safe --defaults-file=... --external-locking
 //	            --log-error=... --malloc-lib=... --ledir=...
 //
-// Returns nil (skip) when the pidfile already points at a live process —
-// idempotent start behavior matching mysql.server's check_running branch.
+// Returns nil (skip) when the pidfile already points at a live process, or
+// when a mysqld_safe of the same defaults file is alive — idempotent start
+// behavior matching mysql.server's check_running, whose pgrep also matched the
+// wrapper. mariadbd writes the pidfile only once its engines are up, so without
+// the wrapper check a second start in that window (store starting appserver-db
+// and then mailbox wanting it) spawned a second mysqld_safe on the same datadir.
+// After the spawn it waits for the pidfile like legacy mysql.server start
+// waited for the server (see awaitMysqldPidFile).
 func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, errlogFile, pidfile string) error {
 	if defaultsFile == "" {
 		return fmt.Errorf("%s: defaults file path not set in localconfig", name)
@@ -106,6 +113,12 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 
 	if running, ok := c.isRunningByPidFile(pidfile); ok && running {
 		logger.InfoContext(ctx, "DB already running", "name", name, "pidfile", pidfile)
+
+		return nil
+	}
+
+	if pids, err := c.scanProcesses(c.p.mysqldSafeBin + " " + defaultsFile); err == nil && len(pids) > 0 {
+		logger.InfoContext(ctx, "mysqld_safe already running", "name", name, "pid", pids[0])
 
 		return nil
 	}
@@ -148,15 +161,59 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 
 	_ = logFd.Close()
 
-	if releaseErr := proc.Release(); releaseErr != nil {
-		logger.WarnContext(ctx, "Failed to release mysqld_safe child handle",
-			"name", name, "pid", proc.Pid(), "error", releaseErr)
-	}
-
 	logger.InfoContext(ctx, "Spawned mysqld_safe",
 		"name", name, "defaults", defaultsFile, "log", c.p.log+"/mysqld_safe_"+name+".out")
 
-	return nil
+	// A goroutine reaps the wrapper and reports its exit, so the wait fails
+	// fast when it dies during startup; it owns the handle from here on.
+	exited := make(chan error, 1)
+
+	go func() { exited <- proc.Wait() }()
+
+	return c.awaitMysqldPidFile(ctx, name, pidfile, exited)
+}
+
+// errMysqldSafeExited is a mysqld_safe that exited with status 0 before its
+// server wrote the pidfile.
+var errMysqldSafeExited = errors.New("exit status 0")
+
+// awaitMysqldPidFile waits, for up to mysqldStartTimeout, until pidfile names
+// a live process. A wrapper that exits first fails the start (unless the server
+// it raced with is up). A server still starting when the wait ends (InnoDB
+// crash recovery) is only logged, as legacy mysql.server printed "failed." and
+// exited 0: mysqld_safe keeps it coming up and `control start` verifies it.
+func (c *Controller) awaitMysqldPidFile(ctx context.Context, name, pidfile string, exited <-chan error) error {
+	deadline := c.env.Clock.Now().Add(mysqldStartTimeout)
+
+	for {
+		if running, ok := c.isRunningByPidFile(pidfile); ok && running {
+			return nil
+		}
+
+		if !c.env.Clock.Now().Before(deadline) {
+			logger.WarnContext(ctx, "DB not started yet; mysqld_safe keeps starting it",
+				"name", name, "pidfile", pidfile, "waited", mysqldStartTimeout)
+
+			return nil
+		}
+
+		select {
+		case err := <-exited:
+			if running, ok := c.isRunningByPidFile(pidfile); ok && running {
+				return nil
+			}
+
+			if err == nil {
+				err = errMysqldSafeExited
+			}
+
+			return fmt.Errorf("%s: mysqld_safe exited before the server started (see %s): %w",
+				name, c.p.log+"/mysqld_safe_"+name+".out", err)
+		case <-ctx.Done():
+			return fmt.Errorf("%s: waiting for the server to start: %w", name, ctx.Err())
+		case <-c.env.Clock.After(mysqlPollInterval):
+		}
+	}
 }
 
 // Safe-stop tuning of the mariadb launchers.
@@ -168,6 +225,9 @@ const (
 	// innodbFlushTimeout is how long the pre-stop flush waits for InnoDB to
 	// write its dirty pages (legacy storectl.sh: 600 x 1s).
 	innodbFlushTimeout = 600 * time.Second
+	// mysqldStartTimeout is how long a start waits for the server's pidfile
+	// (legacy mysql.server: 10 x 3s mysqladmin ping).
+	mysqldStartTimeout = 30 * time.Second
 	mysqlPollInterval  = time.Second
 )
 
