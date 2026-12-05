@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -326,7 +327,7 @@ func TestStopAntispamDB_MissingPidfile(t *testing.T) {
 	}
 }
 
-// --- CO-4986: one mysqld_safe per start ---
+// --- CO-4986: one mysqld_safe per start, bounded flush queries ---
 
 // mysqldSafeStarts counts the mysqld_safe spawns the fake Exec saw.
 func mysqldSafeStarts(ctl *Controller, f *systest.Fakes) int {
@@ -455,4 +456,71 @@ func TestServiceStart_StoreSpawnsMysqldSafeOnce(t *testing.T) {
 	require.NoError(t, ctl.ServiceStart(WithNoRewriteContext(context.Background()), svcStore))
 
 	assert.Equal(t, 1, mysqldSafeStarts(ctl, f))
+}
+
+// deadlineExec records, for every mysql client call, how long its context
+// had left (or -1 without a deadline).
+type deadlineExec struct {
+	sys.Exec
+
+	path string
+	mu   sync.Mutex
+	left []time.Duration
+}
+
+func (d *deadlineExec) Run(ctx context.Context, c *sys.Cmd) (sys.Result, error) {
+	if c.Path == d.path {
+		left := time.Duration(-1)
+		if dl, ok := ctx.Deadline(); ok {
+			left = time.Until(dl)
+		}
+
+		d.mu.Lock()
+		d.left = append(d.left, left)
+		d.mu.Unlock()
+	}
+
+	return d.Exec.Run(ctx, c)
+}
+
+func TestFlushDirtyPages_EveryQueryIsBounded(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := flushController(t)
+	addDB(ctl, f, dbPID)
+
+	m := &mysqlRecorder{engines: enginesEnabled, status: func(int) string { return "Modified db pages  0\n" }}
+	m.install(ctl, f)
+
+	rec := &deadlineExec{Exec: ctl.env.Exec, path: ctl.p.bin + "/mysql"}
+	ctl.env.Exec = rec
+
+	ctl.flushAppserverDBDirtyPages(context.Background())
+
+	require.Len(t, rec.left, 3, "show engines, set global, one status poll")
+
+	for _, left := range rec.left {
+		assert.Positive(t, left, "the caller's context has no deadline; the query must get one")
+		assert.LessOrEqual(t, left, mysqlQueryTimeout)
+	}
+}
+
+func TestFlushDirtyPages_UnreachableServerSkipsFlush(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := flushController(t)
+	addDB(ctl, f, dbPID)
+	f.Exec.OnPath(ctl.p.bin+"/mysql", systest.Fail(1, "timeout"))
+
+	ctl.flushAppserverDBDirtyPages(context.Background())
+
+	n := 0
+
+	for _, l := range f.Exec.Lines() {
+		if strings.HasPrefix(l, ctl.p.bin+"/mysql ") {
+			n++
+		}
+	}
+
+	assert.Equal(t, 1, n, "no further queries once show engines fails")
 }
