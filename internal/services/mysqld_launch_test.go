@@ -9,7 +9,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zextras/carbonio-configd/internal/sys"
+	"github.com/zextras/carbonio-configd/internal/sys/systest"
 )
 
 // --- stopMysqldByPidFile ---
@@ -316,4 +324,135 @@ func TestStopAntispamDB_MissingPidfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected nil for missing pidfile, got %v", err)
 	}
+}
+
+// --- CO-4986: one mysqld_safe per start ---
+
+// mysqldSafeStarts counts the mysqld_safe spawns the fake Exec saw.
+func mysqldSafeStarts(ctl *Controller, f *systest.Fakes) int {
+	n := 0
+
+	for _, l := range f.Rec.Strings() {
+		if strings.HasPrefix(l, "exec.start "+ctl.p.mysqldSafeBin) {
+			n++
+		}
+	}
+
+	return n
+}
+
+// mysqldSafeController is a fake legacy-mode Controller whose localconfig
+// points appserver-db at its defaults file.
+func mysqldSafeController(t *testing.T) (*Controller, *systest.Fakes, string) {
+	t.Helper()
+
+	mycnf := "/opt/zextras/conf/my.cnf"
+	ctl, f := newFakeController(t, WithConfigLoader(func() (map[string]string, error) {
+		return map[string]string{"mysql_mycnf": mycnf}, nil
+	}))
+	f.FS.PutDir(ctl.p.log, 0o755)
+
+	return ctl, f, mycnf
+}
+
+// addMysqldSafe puts a live mysqld_safe wrapper of mycnf in the fake process
+// table, as the kernel shows the script: argv0 is the shell.
+func addMysqldSafe(ctl *Controller, f *systest.Fakes, pid int, mycnf string) {
+	f.Proc.Add(sys.ProcEntry{
+		PID:  pid,
+		Argv: []string{"/bin/sh", ctl.p.mysqldSafeBin, "--defaults-file=" + mycnf, "--external-locking"},
+	})
+}
+
+func TestSpawnMysqldSafe_SkipsWhenWrapperAlreadyRunning(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	addMysqldSafe(ctl, f, 400, mycnf)
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+
+	assert.Zero(t, mysqldSafeStarts(ctl, f), "a starting mysqld_safe (no pidfile yet) must not get a twin")
+}
+
+func TestSpawnMysqldSafe_OtherDefaultsFileDoesNotSkip(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	addMysqldSafe(ctl, f, 400, ctl.p.conf+"/antispam-my.cnf")
+	f.Exec.OnPath(ctl.p.mysqldSafeBin, func(*sys.Cmd) (sys.Result, error) {
+		addDB(ctl, f, dbPID)
+		f.FS.Put(ctl.p.appserverDBPidFile, []byte("500\n"), 0o644)
+
+		return sys.Result{}, nil
+	})
+	ctl.withBlockingStart()
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+
+	assert.Equal(t, 1, mysqldSafeStarts(ctl, f))
+}
+
+func TestSpawnMysqldSafe_ReturnsOncePidFileIsLive(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	f.Exec.OnPath(ctl.p.mysqldSafeBin, func(*sys.Cmd) (sys.Result, error) {
+		addDB(ctl, f, dbPID)
+		f.FS.Put(ctl.p.appserverDBPidFile, []byte("500\n"), 0o644)
+
+		return sys.Result{}, nil
+	})
+	ctl.withBlockingStart()
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+}
+
+func TestSpawnMysqldSafe_WrapperExitBeforeServerFails(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	f.Exec.OnPath(ctl.p.mysqldSafeBin, systest.Fail(1, ""))
+
+	err := ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mysqld_safe exited before the server started")
+}
+
+func TestSpawnMysqldSafe_SlowServerIsBoundedNotFatal(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	ctl.withBlockingStart()
+	pumpClock(t, f.Clock, time.Second)
+
+	start := f.Clock.Now()
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+
+	elapsed := f.Clock.Now().Sub(start)
+	assert.GreaterOrEqual(t, elapsed, mysqldStartTimeout)
+	assert.Less(t, elapsed, mysqldStartTimeout+5*time.Second)
+}
+
+// The store composite starts appserver-db, then mailbox, which wants
+// appserver-db again while mariadbd has not written its pidfile yet: exactly
+// one mysqld_safe must be spawned.
+func TestServiceStart_StoreSpawnsMysqldSafeOnce(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	f.FS.Put(ctl.p.common+"/lib/jvm/java/bin/java", []byte("x"), 0o755)
+	f.Exec.OnPath(ctl.p.mysqldSafeBin, func(*sys.Cmd) (sys.Result, error) {
+		addMysqldSafe(ctl, f, 400, mycnf)
+
+		return sys.Result{}, nil
+	})
+	ctl.withBlockingStart()
+	pumpClock(t, f.Clock, time.Second)
+
+	require.NoError(t, ctl.ServiceStart(WithNoRewriteContext(context.Background()), svcStore))
+
+	assert.Equal(t, 1, mysqldSafeStarts(ctl, f))
 }
