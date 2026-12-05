@@ -225,6 +225,9 @@ const (
 	// innodbFlushTimeout is how long the pre-stop flush waits for InnoDB to
 	// write its dirty pages (legacy storectl.sh: 600 x 1s).
 	innodbFlushTimeout = 600 * time.Second
+	// mysqlQueryTimeout bounds each mysql client call of the pre-stop flush,
+	// so a wedged server cannot hang the stop.
+	mysqlQueryTimeout = 30 * time.Second
 	// mysqldStartTimeout is how long a start waits for the server's pidfile
 	// (legacy mysql.server: 10 x 3s mysqladmin ping).
 	mysqldStartTimeout = 30 * time.Second
@@ -310,9 +313,12 @@ func (c *Controller) flushAppserverDBDirtyPages(ctx context.Context) {
 	}
 
 	query := func(stmt string) (string, error) {
+		qctx, cancel := context.WithTimeout(ctx, mysqlQueryTimeout)
+		defer cancel()
+
 		// The password travels in MYSQL_PWD, not argv, so it never shows in
 		// /proc/<pid>/cmdline.
-		res, qErr := c.env.Exec.Run(ctx, &sys.Cmd{
+		res, qErr := c.env.Exec.Run(qctx, &sys.Cmd{
 			Path: c.p.bin + "/mysql",
 			Args: []string{"-u", "zextras", "-e", stmt},
 			Env:  []string{"MYSQL_PWD=" + password},
@@ -321,7 +327,15 @@ func (c *Controller) flushAppserverDBDirtyPages(ctx context.Context) {
 		return string(res.Stdout), qErr
 	}
 
-	if engines, qErr := query("show engines;"); qErr == nil && innodbDisabled(engines) {
+	engines, qErr := query("show engines;")
+	if qErr != nil {
+		logger.WarnContext(ctx, "Could not query the server to flush InnoDB; proceeding to stop",
+			"error", qErr)
+
+		return
+	}
+
+	if innodbDisabled(engines) {
 		return
 	}
 
