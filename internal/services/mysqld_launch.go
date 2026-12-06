@@ -144,7 +144,9 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 		"--ledir="+c.p.mysqldSafeLedir,
 	)
 
-	logFd, err := c.openLogFile(c.p.log + "/mysqld_safe_" + name + ".out")
+	logPath := c.p.log + "/mysqld_safe_" + name + ".out"
+
+	logFd, err := c.openLogFile(logPath)
 	if err != nil {
 		return fmt.Errorf("%s: open log file: %w", name, err)
 	}
@@ -169,7 +171,7 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 	_ = logFd.Close()
 
 	logger.InfoContext(ctx, "Spawned mysqld_safe",
-		"name", name, "defaults", defaultsFile, "log", c.p.log+"/mysqld_safe_"+name+".out")
+		"name", name, "defaults", defaultsFile, "log", logPath)
 
 	// A goroutine reaps the wrapper and reports its exit, so the wait fails
 	// fast when it dies during startup; it owns the handle from here on.
@@ -177,7 +179,7 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 
 	go func() { exited <- proc.Wait() }()
 
-	return c.awaitMysqldPidFile(ctx, name, pidfile, exited)
+	return c.awaitMysqldPidFile(ctx, name, pidfile, logPath, exited)
 }
 
 // awaitRunningMysqldSafe waits, for up to mysqldStartTimeout, for the server of
@@ -222,7 +224,7 @@ var errMysqldSafeExited = errors.New("exit status 0")
 // it raced with is up). A server still starting when the wait ends (InnoDB
 // crash recovery) is only logged, as legacy mysql.server printed "failed." and
 // exited 0: mysqld_safe keeps it coming up and `control start` verifies it.
-func (c *Controller) awaitMysqldPidFile(ctx context.Context, name, pidfile string, exited <-chan error) error {
+func (c *Controller) awaitMysqldPidFile(ctx context.Context, name, pidfile, logPath string, exited <-chan error) error {
 	deadline := c.env.Clock.Now().Add(mysqldStartTimeout)
 
 	for {
@@ -248,7 +250,7 @@ func (c *Controller) awaitMysqldPidFile(ctx context.Context, name, pidfile strin
 			}
 
 			return fmt.Errorf("%s: mysqld_safe exited before the server started (see %s): %w",
-				name, c.p.log+"/mysqld_safe_"+name+".out", err)
+				name, logPath, err)
 		case <-ctx.Done():
 			return fmt.Errorf("%s: waiting for the server to start: %w", name, ctx.Err())
 		case <-c.env.Clock.After(mysqlPollInterval):
