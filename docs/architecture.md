@@ -267,8 +267,8 @@ Load ─► Snapshot ─► Observe ─► Plan ─► Execute ─► ApplyResta
 6. **ApplyRestarts** (`internal/restart`) — `ConfigManager.ApplyRestarts` hands the plan's
    restarts to `restart.Policy.Apply`. On legacy hosts it queues the
    restarts (without a DEPENDS cascade, as in the legacy zmconfigd); on systemd hosts it only
-   flags heavy services as restart pending and runs `systemctl try-reload-or-restart` for the
-   others. It applies the `zmconfigd_enable_config_restarts` switch, the failed-restart limit and
+   flags heavy services as restart pending and runs one `systemctl try-reload-or-restart` for the
+   units of the others. It applies the `zmconfigd_enable_config_restarts` switch, the failed-restart limit and
    the optional debounce. Restarts it does not consume are carried to the next cycle.
 
 When every service looks disabled `Compute` returns `plan.ErrAllServicesDisabled`; nothing is

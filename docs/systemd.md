@@ -241,9 +241,9 @@ legacy launchers (binary, pid file, process identity), or by
 [service hooks](localconfig.md#service-hooks-zmconfigd_service_hooks).
 
 On a systemd host config-driven restarts follow the **hybrid policy**: light
-services get `systemctl try-reload-or-restart`; the heavy ones (`mailbox`,
-`appserver-db`, `store`, `ldap`) are never restarted automatically, the daemon
-only logs `Restart pending` for them. Everything about it, including debounce,
+services get one `systemctl try-reload-or-restart` per cycle, each unit once;
+the heavy ones (`mailbox`, `appserver-db`, `store`, `ldap`) are never restarted
+automatically, the daemon only logs `Restart pending` for them. Everything about it, including debounce,
 retries and the watchdog, is in [restart-behavior.md](restart-behavior.md).
 
 ## Container image
