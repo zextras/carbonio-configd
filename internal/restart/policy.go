@@ -13,9 +13,10 @@
 //     runs the queue (start order, retries, MTA reload conversion).
 //   - Systemd hosts (WithSystemd): a restart of a heavy service (plan.HeavyService:
 //     mailbox, appserver-db, store, ldap) is never executed, only flagged
-//     "restart pending" with one INFO line carrying the reasons; any other
-//     service gets "systemctl try-reload-or-restart" on its units. Start and
-//     stop entries are carried out as such.
+//     "restart pending" with one INFO line carrying the reasons; the other
+//     services of a cycle get one "systemctl try-reload-or-restart" on all
+//     their units, each unit once. Start and stop entries are carried out as
+//     such, after the restarts.
 //
 // Config-driven restarts never cascade through DEPENDS (legacy zmconfigd
 // queues dependents only after a stop or start); only the watchdog does.
@@ -50,9 +51,25 @@ const maxAttempts = 3
 // by *services.ServiceManager.
 type Systemd interface {
 	systemd.Mode
-	// ApplySystemd carries out a restart (try-reload-or-restart), start or
-	// stop of service.
+	// TryReloadOrRestart carries out the restarts of a cycle: one
+	// try-reload-or-restart of the units of all services, each unit once.
+	TryReloadOrRestart(ctx context.Context, services ...string) error
+	// ApplySystemd carries out a start or stop of service.
 	ApplySystemd(ctx context.Context, service string, action plan.Action) error
+}
+
+// The config manager finds the systemd side with a type assertion: a
+// ServiceManager that stopped satisfying Systemd would silently fall back to
+// the legacy restarts.
+var _ Systemd = (*services.ServiceManager)(nil)
+
+// request is one restart request a cycle acts on, from the plan or from the
+// debounced set.
+type request struct {
+	service string
+	action  plan.Action
+	reasons []string
+	kinds   []string
 }
 
 // Settings are the per-cycle restart settings read from localconfig.
@@ -136,13 +153,13 @@ func (p *Policy) Apply(ctx context.Context, pl *plan.Plan, s Settings) []plan.Re
 	var carry []plan.Restart
 
 	if s.Debounce <= 0 {
-		// Anything held back by an earlier debounce setting goes out now.
-		p.flush(ctx, func(*pendingRestart) bool { return true })
-		carry = p.queue(ctx, pl.Restarts)
+		// Anything held back by an earlier debounce setting goes out now,
+		// together with this cycle's restarts.
+		carry = p.run(ctx, func(*pendingRestart) bool { return true }, pl.Restarts)
 	} else {
 		now := p.clock.Now()
 		p.record(pl.Restarts, now)
-		p.flush(ctx, func(r *pendingRestart) bool { return now.Sub(r.lastRequest) >= s.Debounce })
+		p.run(ctx, func(r *pendingRestart) bool { return now.Sub(r.lastRequest) >= s.Debounce }, nil)
 	}
 
 	p.process(ctx)
@@ -152,12 +169,44 @@ func (p *Policy) Apply(ctx context.Context, pl *plan.Plan, s Settings) []plan.Re
 	return carry
 }
 
-// queue acts on every restart and returns the ones that must be tried again.
-func (p *Policy) queue(ctx context.Context, restarts []plan.Restart) []plan.Restart {
-	var carry []plan.Restart
+// run acts, in one go, on the pending requests accepted by due (in sorted
+// service order) and on restarts. A pending request that must be tried again
+// stays pending for the next Apply; the restarts that must be tried again are
+// returned.
+func (p *Policy) run(ctx context.Context, due func(*pendingRestart) bool, restarts []plan.Restart) []plan.Restart {
+	names := make([]string, 0, len(p.pending))
+
+	for name, r := range p.pending {
+		if due(r) {
+			names = append(names, name)
+		}
+	}
+
+	slices.Sort(names)
+
+	reqs := make([]request, 0, len(names)+len(restarts))
+
+	for _, name := range names {
+		r := p.pending[name]
+		reqs = append(reqs, request{name, r.action, slices.Clone(r.reasons), r.kinds})
+	}
 
 	for _, e := range restarts {
-		if retry := p.dispatch(ctx, e.Service, e.Action, plan.Strings(e.Reasons), reasonKinds(e.Reasons)); retry {
+		reqs = append(reqs, request{e.Service, e.Action, plan.Strings(e.Reasons), reasonKinds(e.Reasons)})
+	}
+
+	retry := p.act(ctx, reqs)
+
+	for i, name := range names {
+		if !retry[i] {
+			delete(p.pending, name)
+		}
+	}
+
+	var carry []plan.Restart
+
+	for i, e := range restarts {
+		if retry[len(names)+i] {
 			carry = append(carry, e)
 		}
 	}
@@ -165,63 +214,87 @@ func (p *Policy) queue(ctx context.Context, restarts []plan.Restart) []plan.Rest
 	return carry
 }
 
-// dispatch acts on one restart request and reports whether it must be tried
-// again (the manager refused it, or the systemd action failed and has attempts
-// left).
-func (p *Policy) dispatch(
-	ctx context.Context, service string, action plan.Action, reasons, kinds []string,
-) (retry bool) {
-	if !p.SystemdMode() {
-		return p.queueLegacy(ctx, service, reasons, kinds)
+// act carries out the requests and reports, for each, whether it must be
+// tried again. On a systemd host the restarts go first and together, in one
+// TryReloadOrRestart, so a unit shared by several services is reloaded once:
+// amavisd (carbonio-mailthreat.service, in amavis, antivirus and antispam)
+// dies on a second HUP that arrives while it re-executes after the first
+// (CO-4987). The other requests follow one by one, in order.
+func (p *Policy) act(ctx context.Context, reqs []request) []bool {
+	sd := p.SystemdMode()
+	batched := func(r *request) bool {
+		return sd && plan.Classify(r.action, r.service, true) == plan.ActionRestart
 	}
 
-	switch plan.Classify(action, service, true) {
-	case plan.ActionPendingRestart:
-		logger.InfoContext(ctx, "Restart pending: service is not restarted automatically, restart it manually",
-			"service", service, "reasons", reasons)
+	var (
+		batch []string
+		err   error
+	)
 
-		return false
-	default:
-		return p.applySystemd(ctx, service, action, kinds)
+	for i := range reqs {
+		if batched(&reqs[i]) {
+			batch = append(batch, reqs[i].service)
+		}
 	}
+
+	if len(batch) > 0 {
+		err = p.systemd.TryReloadOrRestart(ctx, batch...)
+	}
+
+	retry := make([]bool, len(reqs))
+
+	for i := range reqs {
+		r := &reqs[i]
+
+		switch {
+		case batched(r):
+			retry[i] = p.settle(ctx, r, err)
+		case !sd:
+			retry[i] = p.queueLegacy(ctx, r)
+		case plan.Classify(r.action, r.service, true) == plan.ActionPendingRestart:
+			logger.InfoContext(ctx, "Restart pending: service is not restarted automatically, restart it manually",
+				"service", r.service, "reasons", r.reasons)
+		default:
+			retry[i] = p.settle(ctx, r, p.systemd.ApplySystemd(ctx, r.service, r.action))
+		}
+	}
+
+	return retry
 }
 
 // queueLegacy hands the restart to the manager; it returns true when the
 // manager refused it.
-func (p *Policy) queueLegacy(ctx context.Context, service string, reasons, kinds []string) (retry bool) {
-	if err := p.mgr.AddRestartWithReasons(ctx, service, slices.Clone(reasons)); err != nil {
-		p.failures[service]++
+func (p *Policy) queueLegacy(ctx context.Context, r *request) (retry bool) {
+	if err := p.mgr.AddRestartWithReasons(ctx, r.service, slices.Clone(r.reasons)); err != nil {
+		p.failures[r.service]++
 
-		if p.failures[service] >= maxAttempts {
-			delete(p.failures, service)
+		if p.failures[r.service] >= maxAttempts {
+			delete(p.failures, r.service)
 			logger.ErrorContext(ctx, "Giving up on restart after repeated failures",
-				"service", service, "attempts", maxAttempts, "error", err)
+				"service", r.service, "attempts", maxAttempts, "error", err)
 
 			return false
 		}
 
 		logger.WarnContext(ctx, "Failed to queue restart, will retry next cycle",
-			"service", service,
+			"service", r.service,
 			"error", err)
 
 		return true
 	}
 
-	delete(p.failures, service)
-	p.metrics.RestartRequested(service, kinds)
+	delete(p.failures, r.service)
+	p.metrics.RestartRequested(r.service, r.kinds)
 
 	return false
 }
 
-// applySystemd carries out the action on a systemd host; it returns true when
-// the action failed and has attempts left.
-func (p *Policy) applySystemd(
-	ctx context.Context, service string, action plan.Action, kinds []string,
-) (retry bool) {
-	err := p.systemd.ApplySystemd(ctx, service, action)
+// settle records the outcome err of a systemd action on r and reports whether
+// it must be tried again (it failed and has attempts left).
+func (p *Policy) settle(ctx context.Context, r *request, err error) (retry bool) {
 	if err == nil {
-		delete(p.failures, service)
-		p.metrics.RestartRequested(service, kinds)
+		delete(p.failures, r.service)
+		p.metrics.RestartRequested(r.service, r.kinds)
 
 		return false
 	}
@@ -231,18 +304,18 @@ func (p *Policy) applySystemd(
 		return false
 	}
 
-	p.failures[service]++
+	p.failures[r.service]++
 
-	if p.failures[service] >= maxAttempts {
-		delete(p.failures, service)
+	if p.failures[r.service] >= maxAttempts {
+		delete(p.failures, r.service)
 		logger.ErrorContext(ctx, "Giving up on service action after repeated failures",
-			"service", service, "action", string(action), "attempts", maxAttempts, "error", err)
+			"service", r.service, "action", string(r.action), "attempts", maxAttempts, "error", err)
 
 		return false
 	}
 
 	logger.WarnContext(ctx, "Service action failed, will retry next cycle",
-		"service", service, "action", string(action), "error", err)
+		"service", r.service, "action", string(r.action), "error", err)
 
 	return true
 }
@@ -272,31 +345,6 @@ func (p *Policy) record(restarts []plan.Restart, now time.Time) {
 		}
 
 		r.lastRequest = now
-	}
-}
-
-// flush acts on the pending requests accepted by due, in sorted service order.
-// A request that must be tried again stays pending and is retried by the next
-// Apply.
-func (p *Policy) flush(ctx context.Context, due func(*pendingRestart) bool) {
-	names := make([]string, 0, len(p.pending))
-	for name := range p.pending {
-		names = append(names, name)
-	}
-
-	slices.Sort(names)
-
-	for _, name := range names {
-		r := p.pending[name]
-		if !due(r) {
-			continue
-		}
-
-		if p.dispatch(ctx, name, r.action, slices.Clone(r.reasons), r.kinds) {
-			continue
-		}
-
-		delete(p.pending, name)
 	}
 }
 

@@ -20,8 +20,8 @@ type Action string
 
 // Restart actions. Outside systemd mode the executor treats every entry as a
 // restart (legacy behavior) and the action only documents why the entry
-// exists. In systemd mode ActionRestart is a "try-reload-or-restart" of the
-// service's units, ActionStart and ActionStop are carried out as such, and
+// exists. In systemd mode the ActionRestart entries of a cycle are one
+// "try-reload-or-restart" of the units of their services, ActionStart and ActionStop are carried out as such, and
 // ActionPendingRestart (see Classify) is never executed: the restart of a
 // heavy service is only flagged and left to the operator.
 const (

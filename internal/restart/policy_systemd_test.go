@@ -29,10 +29,24 @@ type applied struct {
 type fakeSystemd struct {
 	systemd bool
 	calls   []applied
+	reloads [][]string
 	err     map[string]error
 }
 
 func (f *fakeSystemd) IsSystemdMode() bool { return f.systemd }
+
+func (f *fakeSystemd) TryReloadOrRestart(_ context.Context, services ...string) error {
+	f.reloads = append(f.reloads, services)
+
+	var errs []error
+
+	for _, service := range services {
+		f.calls = append(f.calls, applied{service, plan.ActionRestart})
+		errs = append(errs, f.err[service])
+	}
+
+	return errors.Join(errs...)
+}
 
 func (f *fakeSystemd) ApplySystemd(_ context.Context, service string, action plan.Action) error {
 	f.calls = append(f.calls, applied{service, action})
@@ -110,6 +124,65 @@ func TestApply_Systemd_LightServicesTryReloadOrRestart(t *testing.T) {
 	assert.Equal(t, 1, h.process, "the manager is still drained once per cycle")
 }
 
+// TestApply_Systemd_RestartsGoFirstInOneCall pins CO-4987: the restarts of a
+// cycle are handed over together (one systemctl call, each unit once) before
+// the starts and stops, so a unit shared by several services is reloaded once.
+func TestApply_Systemd_RestartsGoFirstInOneCall(t *testing.T) {
+	t.Parallel()
+
+	h, sd := newSystemdHarness(true)
+	pl := &plan.Plan{Restarts: []plan.Restart{
+		{Service: "amavis", Action: plan.ActionStart},
+		req("antispam"),
+		req("antivirus"),
+		req("ldap"),
+		req("mta"),
+	}}
+
+	carry := h.policy.Apply(t.Context(), pl, restart.Settings{Enabled: true})
+
+	assert.Empty(t, carry)
+	assert.Equal(t, [][]string{{"antispam", "antivirus", "mta"}}, sd.reloads, "one call, heavy services left out")
+	assert.Equal(t, applied{"amavis", plan.ActionStart}, sd.calls[len(sd.calls)-1], "starts and stops follow")
+}
+
+// TestApply_Systemd_FailedBatchIsRetriedAsAWhole pins the cost of the single
+// call: systemctl does not say which unit failed, so every restart of the
+// batch is carried, while starts and stops keep their own outcome.
+func TestApply_Systemd_FailedBatchIsRetriedAsAWhole(t *testing.T) {
+	t.Parallel()
+
+	h, sd := newSystemdHarness(true)
+	sd.err["antispam"] = errors.New("Unit carbonio-antispam.service not found")
+
+	stop := plan.Restart{Service: "stats", Action: plan.ActionStop}
+	pl := &plan.Plan{Restarts: []plan.Restart{req("amavis"), req("antispam"), stop}}
+
+	carry := h.policy.Apply(t.Context(), pl, restart.Settings{Enabled: true})
+
+	assert.Equal(t, []plan.Restart{req("amavis"), req("antispam")}, carry)
+}
+
+// TestApply_Systemd_DebouncedAndPlanRestartsShareTheCall covers a debounce
+// switched off between cycles: the held-back requests go out in the same call
+// as the cycle's own restarts.
+func TestApply_Systemd_DebouncedAndPlanRestartsShareTheCall(t *testing.T) {
+	t.Parallel()
+
+	h, sd := newSystemdHarness(true)
+
+	h.policy.Apply(t.Context(), &plan.Plan{Restarts: []plan.Restart{req("antivirus")}},
+		restart.Settings{Enabled: true, Debounce: debounce})
+	require.Empty(t, sd.reloads)
+
+	h.policy.Apply(t.Context(), &plan.Plan{Restarts: []plan.Restart{req("amavis")}}, restart.Settings{Enabled: true})
+
+	assert.Equal(t, [][]string{{"antivirus", "amavis"}}, sd.reloads)
+
+	h.policy.Apply(t.Context(), &plan.Plan{}, restart.Settings{Enabled: true})
+	assert.Len(t, sd.reloads, 1, "the debounced request was consumed")
+}
+
 func TestApply_Systemd_DisabledCarriesEverythingIncludingPending(t *testing.T) {
 	t.Parallel()
 
@@ -162,10 +235,10 @@ func TestApply_Systemd_FailureIsRetriedThenDropped(t *testing.T) {
 	sd.err["proxy"] = errors.New("unit failed")
 	ctx, logs := logCtx(t)
 
-	proxy, mta := req("proxy", enabledReason("proxy")), req("mta", enabledReason("mta"))
-	pl := &plan.Plan{Restarts: []plan.Restart{mta, proxy}}
+	proxy, stats := req("proxy", enabledReason("proxy")), plan.Restart{Service: "stats", Action: plan.ActionStop}
+	pl := &plan.Plan{Restarts: []plan.Restart{stats, proxy}}
 
-	// Attempts 1 and 2 are carried; the healthy service is not affected.
+	// Attempts 1 and 2 are carried; the healthy action is not affected.
 	carry := h.policy.Apply(ctx, pl, restart.Settings{Enabled: true})
 	assert.Equal(t, []plan.Restart{proxy}, carry)
 

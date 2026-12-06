@@ -221,6 +221,6 @@ func TestServiceManager_OverHookBackendHasNoSystemdMode(t *testing.T) {
 	sm := NewServiceManager(newHooks(t, ctl, `{"*":{"restart":["skip"]}}`))
 
 	assert.False(t, sm.IsSystemdMode())
-	require.Error(t, sm.ApplySystemd(context.Background(), "mta", plan.ActionRestart))
+	require.Error(t, sm.TryReloadOrRestart(context.Background(), "mta"))
 	require.Error(t, sm.ApplySystemd(context.Background(), "mta", plan.ActionPendingRestart), "never executed")
 }
