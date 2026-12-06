@@ -96,6 +96,14 @@ type systemdFakeManager struct {
 
 func (m *systemdFakeManager) IsSystemdMode() bool { return true }
 
+func (m *systemdFakeManager) TryReloadOrRestart(_ context.Context, services ...string) error {
+	for _, service := range services {
+		m.applied = append(m.applied, string(plan.ActionRestart)+":"+service)
+	}
+
+	return nil
+}
+
 func (m *systemdFakeManager) ApplySystemd(_ context.Context, service string, action plan.Action) error {
 	m.applied = append(m.applied, string(action)+":"+service)
 

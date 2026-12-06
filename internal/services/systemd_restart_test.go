@@ -39,6 +39,26 @@ func TestServiceTryReloadOrRestart_OneSystemctlCallWithAllUnits(t *testing.T) {
 		callsWithPrefix(f, systemctlBin))
 }
 
+// TestServiceTryReloadOrRestart_SharedUnitsOnce pins CO-4987: services sharing
+// a unit (carbonio-mailthreat.service is in amavis, antivirus and antispam)
+// get one systemctl call with each unit once, so amavisd is not sent a second
+// HUP while it re-executes after the first.
+func TestServiceTryReloadOrRestart_SharedUnitsOnce(t *testing.T) {
+	t.Parallel()
+
+	reg := systemdTestRegistry()
+	reg["shares-a"] = &ServiceDef{Name: "shares-a", SystemdUnits: []string{"carbonio-c.service", "carbonio-a.service"}}
+
+	ctl, f := newFakeController(t, WithRegistry(reg))
+	ctl.pinMode(true)
+
+	require.NoError(t, ctl.ServiceTryReloadOrRestart(context.Background(), "multi", "external", "shares-a", "multi"))
+
+	assert.Equal(t,
+		[]string{systemctlBin + " try-reload-or-restart carbonio-a.service carbonio-b.service carbonio-c.service"},
+		callsWithPrefix(f, systemctlBin))
+}
+
 func TestServiceTryReloadOrRestart_Errors(t *testing.T) {
 	t.Parallel()
 
@@ -102,10 +122,22 @@ func TestApplySystemd(t *testing.T) {
 		sm := NewServiceManager(ctl)
 
 		require.True(t, sm.IsSystemdMode())
-		require.NoError(t, sm.ApplySystemd(context.Background(), "Single", plan.ActionRestart))
+		require.NoError(t, sm.TryReloadOrRestart(context.Background(), "Single", "MULTI"))
 
-		assert.Equal(t, []string{systemctlBin + " try-reload-or-restart carbonio-single.service"},
+		assert.Equal(t,
+			[]string{systemctlBin + " try-reload-or-restart carbonio-single.service carbonio-a.service carbonio-b.service"},
 			callsWithPrefix(f, systemctlBin))
+	})
+
+	t.Run("restart is not a single-entry action", func(t *testing.T) {
+		t.Parallel()
+
+		ctl, f := newFakeController(t, WithRegistry(systemdTestRegistry()))
+		ctl.pinMode(true)
+
+		require.ErrorContains(t, NewServiceManager(ctl).ApplySystemd(context.Background(), "single", plan.ActionRestart),
+			"invalid action")
+		assert.Empty(t, callsWithPrefix(f, systemctlBin))
 	})
 
 	t.Run("start does not send a REWRITE to the daemon that is applying it", func(t *testing.T) {
@@ -156,7 +188,8 @@ func TestApplySystemd(t *testing.T) {
 		sm := NewServiceManager(ctl)
 		sm.DisableRestarts = true
 
-		require.NoError(t, sm.ApplySystemd(context.Background(), "single", plan.ActionRestart))
+		require.NoError(t, sm.TryReloadOrRestart(context.Background(), "single"))
+		require.NoError(t, sm.ApplySystemd(context.Background(), "single", plan.ActionStop))
 		assert.Empty(t, callsWithPrefix(f, systemctlBin))
 	})
 }

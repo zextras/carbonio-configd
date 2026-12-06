@@ -7,6 +7,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zextras/carbonio-configd/internal/logger"
@@ -19,43 +20,61 @@ import (
 // unit that is not running alone.
 const tryReloadOrRestartAction = "try-reload-or-restart"
 
-// ServiceTryReloadOrRestart applies a config change to a running service on a
-// systemd host with one "systemctl try-reload-or-restart <units>": the units
-// that can reload do so, the others are restarted, and a service that is not
-// running is left stopped (starting it is a separate decision). Services whose
-// lifecycle configd only observes are left alone. It never touches a process
-// directly; the caller must be in systemd mode.
-func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, name string) error {
+// ServiceTryReloadOrRestart applies a config change to running services on a
+// systemd host with one "systemctl try-reload-or-restart <units>" for the
+// units of all of them, each unit listed once: the units that can reload do so,
+// the others are restarted, and a unit that is not running is left stopped
+// (starting it is a separate decision). A unit shared by several services
+// (carbonio-mailthreat.service is in amavis, antivirus and antispam) is
+// therefore reloaded once, not once per service: amavisd dies on a second HUP
+// that arrives while it re-executes after the first one (CO-4987). Services
+// whose lifecycle configd only observes are left alone. It never touches a
+// process directly; the caller must be in systemd mode.
+func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...string) error {
 	ctx = logger.ContextWithComponentOnce(ctx, serviceCliComponent)
 
-	def := c.LookupService(name)
-	if def == nil {
-		return fmt.Errorf(errUnknownService, name)
+	var units []string
+
+	for _, name := range names {
+		def := c.LookupService(name)
+		if def == nil {
+			return fmt.Errorf(errUnknownService, name)
+		}
+
+		if def.ExternallyManaged {
+			logger.DebugContext(ctx, "Service is externally managed, not reloading", "service", name)
+
+			continue
+		}
+
+		if len(def.SystemdUnits) == 0 {
+			return fmt.Errorf("service %s has no systemd unit", name)
+		}
+
+		for _, unit := range def.SystemdUnits {
+			if !slices.Contains(units, unit) {
+				units = append(units, unit)
+			}
+		}
 	}
 
-	if def.ExternallyManaged {
-		logger.DebugContext(ctx, "Service is externally managed, not reloading", "service", name)
-
+	if len(units) == 0 {
 		return nil
-	}
-
-	if len(def.SystemdUnits) == 0 {
-		return fmt.Errorf("service %s has no systemd unit", name)
 	}
 
 	if !c.systemd.IsBooted() {
 		return ErrSystemdNotBooted
 	}
 
-	logger.InfoContext(ctx, "Reloading or restarting service via systemctl",
-		"service", def.Name, "units", def.SystemdUnits)
+	logger.InfoContext(ctx, "Reloading or restarting services via systemctl",
+		"services", names, "units", units)
 
-	args := append([]string{tryReloadOrRestartAction}, def.SystemdUnits...)
+	args := append([]string{tryReloadOrRestartAction}, units...)
 
 	// #nosec G204 — fixed binary path; the units come from the internal registry
 	output, err := sys.CombinedOutput(ctx, c.env.Exec, systemctlBin, args...)
 	if err != nil {
-		return fmt.Errorf("%s %s: %s: %w", tryReloadOrRestartAction, strings.Join(def.SystemdUnits, " "),
+		return fmt.Errorf("%s %s: %s: %w", tryReloadOrRestartAction, strings.Join(units, " "),
 			strings.TrimSpace(string(output)), err)
 	}
 
@@ -67,7 +86,7 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, name string)
 // replaces the host service control, so none of it applies there.
 type hostBackend interface {
 	IsSystemdMode() bool
-	ServiceTryReloadOrRestart(ctx context.Context, name string) error
+	ServiceTryReloadOrRestart(ctx context.Context, names ...string) error
 	WithProcessSnapshot(ctx context.Context) context.Context
 }
 
@@ -83,12 +102,39 @@ func (sm *ServiceManager) IsSystemdMode() bool {
 	return ok && host.IsSystemdMode()
 }
 
-// ApplySystemd carries out one plan entry on a systemd host, the way the
-// restart policy needs it: ActionRestart is a try-reload-or-restart of the
-// service's units, ActionStart and ActionStop start or stop them. Other
-// actions (notably ActionPendingRestart, which is never executed) are
-// rejected. With DisableRestarts set nothing is executed and the entry is
-// only logged, as ProcessRestarts does.
+// TryReloadOrRestart carries out the ActionRestart entries of a plan on a
+// systemd host: one try-reload-or-restart of the units of all services, each
+// unit once (see Controller.ServiceTryReloadOrRestart). With DisableRestarts
+// set nothing is executed and the services are only logged, as
+// ProcessRestarts does.
+func (sm *ServiceManager) TryReloadOrRestart(ctx context.Context, services ...string) error {
+	ctx = logger.ContextWithComponentOnce(ctx, "services")
+
+	names := make([]string, len(services))
+	for i, service := range services {
+		names[i] = strings.ToLower(service)
+	}
+
+	if sm.DisableRestarts {
+		logger.DebugContext(ctx, "[DRY-RUN] Would reload or restart services", "services", names)
+
+		return nil
+	}
+
+	host, ok := sm.ctl.(hostBackend)
+	if !ok {
+		return fmt.Errorf("services %v: the backend has no systemd restart", names)
+	}
+
+	return host.ServiceTryReloadOrRestart(ctx, names...)
+}
+
+// ApplySystemd carries out a start or stop plan entry on a systemd host:
+// ActionStart and ActionStop start or stop the service's units. Restarts go
+// through TryReloadOrRestart, which takes all of them at once; any other
+// action (notably ActionPendingRestart, which is never executed) is rejected.
+// With DisableRestarts set nothing is executed and the entry is only logged,
+// as ProcessRestarts does.
 func (sm *ServiceManager) ApplySystemd(ctx context.Context, service string, action plan.Action) error {
 	ctx = logger.ContextWithComponentOnce(ctx, "services")
 	service = strings.ToLower(service)
@@ -101,13 +147,6 @@ func (sm *ServiceManager) ApplySystemd(ctx context.Context, service string, acti
 	}
 
 	switch action {
-	case plan.ActionRestart:
-		host, ok := sm.ctl.(hostBackend)
-		if !ok {
-			return fmt.Errorf("service %s: the backend has no systemd restart", service)
-		}
-
-		return host.ServiceTryReloadOrRestart(ctx, service)
 	case plan.ActionStart:
 		// No rewrite: the daemon's own cycle has written the files (see ControlProcess).
 		return sm.ctl.ServiceStart(WithNoRewriteContext(ctx), service)
