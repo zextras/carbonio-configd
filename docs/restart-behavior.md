@@ -157,14 +157,14 @@ the merged reasons.
 
 ## Systemd hosts: hybrid restart policy
 
-Source: `internal/plan/heavy.go`, `internal/restart/policy.go` (`Policy.Apply`, `dispatch`),
+Source: `internal/plan/heavy.go`, `internal/restart/policy.go` (`Policy.Apply`, `act`),
 `internal/services/systemd_restart.go`
 
 How a plan entry is carried out depends on `IsSystemdMode()`:
 
 | Host | `restart` of a light service | `restart` of a heavy service | `start` / `stop` |
 |---|---|---|---|
-| systemd | `systemctl try-reload-or-restart <units>` (one call with all units of the service; units that support reload reload, the others restart, a stopped unit stays stopped) | **never executed**, flagged *restart pending* | `systemctl start` / `systemctl stop` of the units |
+| systemd | `systemctl try-reload-or-restart <units>` (one call per cycle with the units of all restarted services, each unit once; units that support reload reload, the others restart, a stopped unit stays stopped) | **never executed**, flagged *restart pending* | `systemctl start` / `systemctl stop` of the units |
 | legacy (no systemd target: jammy, rocky-8, containers) | queued on the service manager: stop+start, `mta` converted to reload | same as light: restarted | queued as restarts (unchanged) |
 
 **Heavy services** (`plan.HeavyService`, any alias): `mailbox` (`mailboxd`, `service`),
@@ -181,11 +181,18 @@ level=INFO msg="Restart pending: service is not restarted automatically, restart
 ones included) is consumed, they are carried to the next cycle, and nothing is logged or run.
 `--disable-restarts` is a dry-run: nothing is executed through systemctl either.
 
+The restarts of a cycle share one `systemctl` call so that a unit shared by several services is
+reloaded once: `carbonio-mailthreat.service` belongs to `amavis`, `antivirus` and `antispam`, and
+amavisd dies on a second SIGHUP that arrives while it re-executes after the first one
+([CO-4987](https://zextras.atlassian.net/browse/CO-4987)).
+
 A failing systemd action (`try-reload-or-restart`, `start`, `stop`) is carried and retried by the
 next cycles, up to 3 attempts, then dropped with an ERROR line; the units' own `Restart=` handles
-crashes. Debounce applies as for legacy restarts (the action is decided once the quiet period
-elapsed). Systemd actions run in plan order (sorted by service name), not in start order; ordering
-between units is systemd's (`After=`/`Requires=`).
+crashes. `systemctl` does not say which unit of the shared call failed, so a failed call carries
+every restart of the cycle; the units that did reload are reloaded again by the retry. Debounce
+applies as for legacy restarts (the action is decided once the quiet period elapsed). The shared
+restart call runs first, then the starts and stops in plan order (sorted by service name), not in
+start order; ordering between units is systemd's (`After=`/`Requires=`).
 
 ## Restart settings
 
