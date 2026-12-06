@@ -98,14 +98,15 @@ func (c *Controller) antispamDBEnabled(ctx context.Context) bool {
 //	mysqld_safe --defaults-file=... --external-locking
 //	            --log-error=... --malloc-lib=... --ledir=...
 //
-// Returns nil (skip) when the pidfile already points at a live process, or
-// when a mysqld_safe of the same defaults file is alive — idempotent start
-// behavior matching mysql.server's check_running, whose pgrep also matched the
-// wrapper. mariadbd writes the pidfile only once its engines are up, so without
-// the wrapper check a second start in that window (store starting appserver-db
-// and then mailbox wanting it) spawned a second mysqld_safe on the same datadir.
-// After the spawn it waits for the pidfile like legacy mysql.server start
-// waited for the server (see awaitMysqldPidFile).
+// Returns nil (skip) when the pidfile already points at a live process —
+// idempotent start behavior matching mysql.server's check_running. A
+// mysqld_safe of the same defaults file that is already alive is waited for
+// instead (see awaitRunningMysqldSafe): mariadbd writes the pidfile only once
+// its engines are up, so without that check a second start in that window
+// (store starting appserver-db and then mailbox wanting it) spawned a second
+// mysqld_safe on the same datadir. After the spawn it waits for the pidfile
+// like legacy mysql.server start waited for the server (see
+// awaitMysqldPidFile).
 func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, errlogFile, pidfile string) error {
 	if defaultsFile == "" {
 		return fmt.Errorf("%s: defaults file path not set in localconfig", name)
@@ -117,10 +118,16 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 		return nil
 	}
 
-	if pids, err := c.scanProcesses(c.p.mysqldSafeBin + " " + defaultsFile); err == nil && len(pids) > 0 {
-		logger.InfoContext(ctx, "mysqld_safe already running", "name", name, "pid", pids[0])
+	wrapper := c.p.mysqldSafeBin + " " + defaultsFile
 
-		return nil
+	if pids, err := c.scanProcesses(wrapper); err == nil && len(pids) > 0 {
+		logger.InfoContext(ctx, "mysqld_safe already running; waiting for its server", "name", name, "pid", pids[0])
+
+		if spawn, waitErr := c.awaitRunningMysqldSafe(ctx, name, wrapper, pidfile); waitErr != nil || !spawn {
+			return waitErr
+		}
+
+		logger.InfoContext(ctx, "mysqld_safe exited without a running server; starting a new one", "name", name)
 	}
 
 	args := []string{
@@ -171,6 +178,39 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 	go func() { exited <- proc.Wait() }()
 
 	return c.awaitMysqldPidFile(ctx, name, pidfile, exited)
+}
+
+// awaitRunningMysqldSafe waits, for up to mysqldStartTimeout, for the server of
+// a mysqld_safe that is already alive, and reports whether a new one must be
+// spawned: only when that wrapper exits with no live server, as when a start
+// follows a stop while the old wrapper is still in its shutdown tail. A wrapper
+// still starting its server when the wait ends is left to it, as in
+// awaitMysqldPidFile.
+func (c *Controller) awaitRunningMysqldSafe(ctx context.Context, name, wrapper, pidfile string) (bool, error) {
+	deadline := c.env.Clock.Now().Add(mysqldStartTimeout)
+
+	for {
+		if running, ok := c.isRunningByPidFile(pidfile); ok && running {
+			return false, nil
+		}
+
+		// A failed scan counts as gone, as at the spawnMysqldSafe check.
+		pids, scanErr := c.scanProcesses(wrapper)
+		if wrapperAlive := scanErr == nil && len(pids) > 0; !wrapperAlive {
+			return true, nil
+		}
+
+		if !c.env.Clock.Now().Before(deadline) {
+			logger.WarnContext(ctx, "DB not started yet; mysqld_safe keeps starting it",
+				"name", name, "pidfile", pidfile, "waited", mysqldStartTimeout)
+
+			return false, nil
+		}
+
+		if !c.pause(ctx, mysqlPollInterval) {
+			return false, fmt.Errorf("%s: waiting for the running mysqld_safe: %w", name, ctx.Err())
+		}
+	}
 }
 
 // errMysqldSafeExited is a mysqld_safe that exited with status 0 before its

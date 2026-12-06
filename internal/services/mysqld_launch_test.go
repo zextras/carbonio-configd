@@ -365,15 +365,73 @@ func addMysqldSafe(ctl *Controller, f *systest.Fakes, pid int, mycnf string) {
 	})
 }
 
-func TestSpawnMysqldSafe_SkipsWhenWrapperAlreadyRunning(t *testing.T) {
+// afterFakeTime runs fn once the fake clock has moved d past start.
+func afterFakeTime(f *systest.Fakes, start time.Time, d time.Duration, fn func()) {
+	go func() {
+		for f.Clock.Now().Sub(start) < d {
+			time.Sleep(time.Millisecond)
+		}
+
+		fn()
+	}()
+}
+
+func TestSpawnMysqldSafe_RunningWrapperGetsNoTwin(t *testing.T) {
 	t.Parallel()
 
 	ctl, f, mycnf := mysqldSafeController(t)
 	addMysqldSafe(ctl, f, 400, mycnf)
+	pumpClock(t, f.Clock, time.Second)
+
+	start := f.Clock.Now()
 
 	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
 
 	assert.Zero(t, mysqldSafeStarts(ctl, f), "a starting mysqld_safe (no pidfile yet) must not get a twin")
+	assert.GreaterOrEqual(t, f.Clock.Now().Sub(start), mysqldStartTimeout, "waited for its server, bounded")
+}
+
+func TestSpawnMysqldSafe_RunningWrapperServerComesUp(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	addMysqldSafe(ctl, f, 400, mycnf)
+	pumpClock(t, f.Clock, time.Second)
+
+	start := f.Clock.Now()
+
+	afterFakeTime(f, start, 5*time.Second, func() {
+		addDB(ctl, f, dbPID)
+		f.FS.Put(ctl.p.appserverDBPidFile, []byte("500\n"), 0o644)
+	})
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+
+	assert.Zero(t, mysqldSafeStarts(ctl, f))
+	assert.Less(t, f.Clock.Now().Sub(start), mysqldStartTimeout, "returned once the server was up")
+}
+
+// A start right after a stop can find the old mysqld_safe still in its
+// shutdown tail: once it exits with no server, a new one must be spawned.
+func TestSpawnMysqldSafe_RespawnsWhenRunningWrapperExits(t *testing.T) {
+	t.Parallel()
+
+	ctl, f, mycnf := mysqldSafeController(t)
+	addMysqldSafe(ctl, f, 400, mycnf)
+	f.Exec.OnPath(ctl.p.mysqldSafeBin, func(*sys.Cmd) (sys.Result, error) {
+		addDB(ctl, f, dbPID)
+		f.FS.Put(ctl.p.appserverDBPidFile, []byte("500\n"), 0o644)
+
+		return sys.Result{}, nil
+	})
+	ctl.withBlockingStart()
+	pumpClock(t, f.Clock, time.Second)
+
+	afterFakeTime(f, f.Clock.Now(), time.Second, func() { f.Proc.Remove(400) })
+
+	require.NoError(t, ctl.spawnMysqldSafe(context.Background(), svcAppserverDB, mycnf, "", ctl.p.appserverDBPidFile))
+
+	assert.Equal(t, 1, mysqldSafeStarts(ctl, f))
 }
 
 func TestSpawnMysqldSafe_OtherDefaultsFileDoesNotSkip(t *testing.T) {
