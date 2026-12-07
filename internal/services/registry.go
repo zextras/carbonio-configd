@@ -203,6 +203,7 @@ var ServiceAliases = map[string]string{
 	groupDirectoryServer: svcLdap,
 	"directory":          svcLdap,
 	"config-service":     svcConfigd,
+	svcSasl:              svcSaslauthd,
 }
 
 // ldapServiceNames maps zimbraServiceEnabled values whose registry service is

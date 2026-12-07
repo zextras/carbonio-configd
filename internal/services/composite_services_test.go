@@ -28,6 +28,7 @@ func TestServiceAliases_Table(t *testing.T) {
 		"zmconfigd":      "configd",
 		"directory":      "ldap",
 		"config-service": "configd",
+		"sasl":           "saslauthd",
 	}
 
 	for alias, canonical := range want {
@@ -54,6 +55,7 @@ func TestLookupService_AliasesResolveToCanonical(t *testing.T) {
 		"zmconfigd":      "configd",
 		"directory":      "ldap",
 		"config-service": "configd",
+		"sasl":           "saslauthd",
 	} {
 		def := ctl.LookupService(alias)
 		if def == nil {
