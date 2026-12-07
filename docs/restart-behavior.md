@@ -310,7 +310,7 @@ control path, not a per-instance flag — each of those functions bifurcates int
 Alternative names — including LDAP `zimbraServiceEnabled` values (`directory-server`,
 `service`, `zmconfigd`) and legacy CLI aliases (`mailboxd`→`mailbox`,
 `mysql`/`mariadb`→`appserver-db`, `directory`→`ldap`, `config-service`/`zmconfigd`→`configd`,
-`service`→`store`) — resolve to these canonical entries through the single
+`service`→`store`, `sasl`→`saslauthd`) — resolve to these canonical entries through the single
 `services.ServiceAliases` table (`registry.go`), consumed by `LookupService` and, for the
 LDAP-facing names, by `services.MapLDAPServiceToRegistry` (`discovery.go`). The LDAP value
 `mailbox` (the whole store host) maps to the `store` composite, not to the `mailbox` JVM.
