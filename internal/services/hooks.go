@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"syscall"
@@ -88,18 +89,33 @@ func ParseHooks(data []byte) (Hooks, error) {
 }
 
 // NewHookBackend builds the backend for hooks; every specification is parsed
-// here, so an invalid one fails at startup. ctl provides the registry (names,
-// pid files, process identities) and the sys.System.
+// here, so an invalid one fails at startup. A key is a registry name, one of
+// its aliases or the wildcard; entries are stored under the canonical name, and
+// two keys naming the same service are an error. ctl provides the registry
+// (names, pid files, process identities) and the sys.System.
 func NewHookBackend(ctl *Controller, hooks Hooks) (*HookBackend, error) {
 	b := &HookBackend{ctl: ctl, env: ctl.env, hooks: map[string]map[string][]hookSpec{}}
+	keyOf := map[string]string{}
 
-	for svc, actions := range hooks {
+	for _, svc := range slices.Sorted(maps.Keys(hooks)) {
 		name := strings.ToLower(svc)
-		if name != hookWildcard && ctl.LookupService(name) == nil {
-			return nil, fmt.Errorf("%w: unknown service %q", ErrHooks, svc)
+
+		if name != hookWildcard {
+			def := ctl.LookupService(name)
+			if def == nil {
+				return nil, fmt.Errorf("%w: unknown service %q", ErrHooks, svc)
+			}
+
+			name = def.Name
 		}
 
-		parsed, err := parseServiceHooks(ctl, svc, actions)
+		if first, dup := keyOf[name]; dup {
+			return nil, fmt.Errorf("%w: keys %q and %q name the same service %q", ErrHooks, first, svc, name)
+		}
+
+		keyOf[name] = svc
+
+		parsed, err := parseServiceHooks(ctl, svc, hooks[svc])
 		if err != nil {
 			return nil, err
 		}
