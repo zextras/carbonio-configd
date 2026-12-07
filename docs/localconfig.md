@@ -126,7 +126,9 @@ list; the first failing hook fails the action.
 | `process` | status | The service is running when its process is found as above. |
 
 An alias key applies to the canonical service (`mailboxd` is `mailbox`). An unknown service, action or
-hook is a startup error, and so are two keys naming the same service (`mailboxd` and `mailbox`). After the first parse of `zmconfigd.cf` the
+hook is a startup error. When the file has a service's canonical key and an alias of it (`mailbox` and `mailboxd`), the canonical key's
+entry applies and the alias entry is ignored with a warning in the log. Two keys naming the same service when none is the canonical key
+(two aliases such as `mysql` and `mariadb`, or case variants such as `MTA` and `mta`) are a startup error. After the first parse of `zmconfigd.cf` the
 daemon also checks that every service named by a `RESTART` line of an in-scope section, and every
 service a restart of those cascades into through `DEPENDS` (e.g. `amavis` from `antivirus`), has a
 `restart` hook and, when the watchdog is on (`zmconfigd_watchdog`), that every watchdog service has a
