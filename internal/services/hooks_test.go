@@ -210,6 +210,50 @@ func TestNewHookBackend_RejectsInvalidSpecs(t *testing.T) {
 	require.ErrorIs(t, err, ErrHooks)
 }
 
+func TestHookBackend_AliasKeyAppliesToTheCanonicalService(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	f.Exec.OnPath("/bin/probe", systest.Reply(""))
+	b := newHooks(t, ctl, `{"mailboxd":{"restart":["exec:/bin/restart"],"status":["exec:/bin/probe"]},"*":{"restart":["skip"]}}`)
+
+	require.NoError(t, b.ServiceRestart(context.Background(), "mailbox"))
+	assert.Len(t, f.Exec.Lines(), 1, "the alias entry ran, not the wildcard")
+
+	running, err := b.ServiceStatus(context.Background(), "mailbox")
+	require.NoError(t, err)
+	assert.True(t, running)
+
+	for _, name := range []string{"mailbox", "mailboxd"} {
+		require.NoError(t, b.Validate([]string{name}, []string{name}), name)
+	}
+}
+
+func TestNewHookBackend_RejectsTwoKeysOfTheSameService(t *testing.T) {
+	t.Parallel()
+
+	ctl, _ := newFakeController(t)
+
+	for name, json := range map[string]string{
+		"alias and canonical": `{"mailboxd":{"restart":["skip"]},"mailbox":{"restart":["skip"]}}`,
+		"case":                `{"MTA":{"restart":["skip"]},"mta":{"restart":["skip"]}}`,
+	} {
+		hooks, err := ParseHooks([]byte(json))
+		require.NoError(t, err, name)
+
+		_, err = NewHookBackend(ctl, hooks)
+		require.ErrorIs(t, err, ErrHooks, name)
+	}
+
+	hooks, err := ParseHooks([]byte(`{"mailboxd":{"restart":["skip"]},"mailbox":{"restart":["skip"]}}`))
+	require.NoError(t, err)
+
+	_, err = NewHookBackend(ctl, hooks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"mailbox"`)
+	assert.Contains(t, err.Error(), `"mailboxd"`)
+}
+
 // TestServiceManager_OverHookBackendHasNoSystemdMode pins the hybrid restart
 // policy's boundary: only the host Controller can be in systemd mode, so a
 // manager over hooks (pods) always restarts through the hooks, and the systemd
