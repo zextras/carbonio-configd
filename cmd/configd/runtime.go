@@ -92,7 +92,7 @@ func buildRuntime(ctx context.Context, env sys.System, opts *runtimeOpts) (*runt
 	var hooks *services.HookBackend
 
 	if cfg.ServiceHooks != "" {
-		if hooks, err = loadHooks(env, ctl, cfg.ServiceHooks); err != nil {
+		if hooks, err = loadHooks(ctx, env, ctl, cfg.ServiceHooks); err != nil {
 			return nil, err
 		}
 
@@ -143,7 +143,9 @@ func applyRuntimeKeys(ctx context.Context, cfg *config.Config, opts *runtimeOpts
 }
 
 // loadHooks reads and checks the hooks file.
-func loadHooks(env sys.System, ctl *services.Controller, path string) (*services.HookBackend, error) {
+func loadHooks(
+	ctx context.Context, env sys.System, ctl *services.Controller, path string,
+) (*services.HookBackend, error) {
 	data, err := env.FS.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read service hooks %s: %w", path, err)
@@ -154,7 +156,7 @@ func loadHooks(env sys.System, ctl *services.Controller, path string) (*services
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
-	backend, err := services.NewHookBackend(ctl, hooks)
+	backend, err := services.NewHookBackend(ctx, ctl, hooks)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}

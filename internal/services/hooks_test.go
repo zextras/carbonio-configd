@@ -5,6 +5,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"syscall"
@@ -36,7 +37,7 @@ func newHooks(t *testing.T, ctl *Controller, json string) *HookBackend {
 	hooks, err := ParseHooks([]byte(json))
 	require.NoError(t, err)
 
-	b, err := NewHookBackend(ctl, hooks)
+	b, err := NewHookBackend(context.Background(), ctl, hooks)
 	require.NoError(t, err)
 
 	return b
@@ -202,7 +203,7 @@ func TestNewHookBackend_RejectsInvalidSpecs(t *testing.T) {
 		hooks, err := ParseHooks([]byte(json))
 		require.NoError(t, err, name)
 
-		_, err = NewHookBackend(ctl, hooks)
+		_, err = NewHookBackend(context.Background(), ctl, hooks)
 		require.ErrorIs(t, err, ErrHooks, name)
 	}
 
@@ -229,29 +230,55 @@ func TestHookBackend_AliasKeyAppliesToTheCanonicalService(t *testing.T) {
 	}
 }
 
-func TestNewHookBackend_RejectsTwoKeysOfTheSameService(t *testing.T) {
+func TestNewHookBackend_CanonicalKeyWinsOverItsAliases(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ json, service, alias string }{
+		"alias sorts after": {
+			`{"mailboxd":{"restart":["exec:/bin/alias"]},"mailbox":{"restart":["exec:/bin/canonical"]}}`,
+			"mailbox", "mailboxd",
+		},
+		"alias sorts before": {
+			`{"directory":{"restart":["exec:/bin/alias"]},"ldap":{"restart":["exec:/bin/canonical"]}}`,
+			"ldap", "directory",
+		},
+	} {
+		ctl, f := newFakeController(t)
+		hooks, err := ParseHooks([]byte(tc.json))
+		require.NoError(t, err, name)
+
+		var logs bytes.Buffer
+
+		b, err := NewHookBackend(capturedCtx(&logs), ctl, hooks)
+		require.NoError(t, err, name)
+
+		require.NoError(t, b.ServiceRestart(context.Background(), tc.service), name)
+		assert.Equal(t, []string{"/bin/canonical"}, f.Exec.Lines(), name)
+		assert.Contains(t, logs.String(), "level=WARN", name)
+		assert.Contains(t, logs.String(), "ignored_key="+tc.alias, name)
+		assert.Contains(t, logs.String(), "canonical_key="+tc.service, name)
+	}
+}
+
+func TestNewHookBackend_RejectsKeysNoneOfWhichIsCanonical(t *testing.T) {
 	t.Parallel()
 
 	ctl, _ := newFakeController(t)
 
-	for name, json := range map[string]string{
-		"alias and canonical": `{"mailboxd":{"restart":["skip"]},"mailbox":{"restart":["skip"]}}`,
-		"case":                `{"MTA":{"restart":["skip"]},"mta":{"restart":["skip"]}}`,
+	for name, tc := range map[string]struct{ json, first, second string }{
+		"case variants":           {`{"MTA":{"restart":["skip"]},"mta":{"restart":["skip"]}}`, `"MTA"`, `"mta"`},
+		"two aliases":             {`{"mysql":{"restart":["skip"]},"mariadb":{"restart":["skip"]}}`, `"mariadb"`, `"mysql"`},
+		"case variants and alias": {`{"LDAP":{"restart":["skip"]},"directory":{"restart":["skip"]},"ldap":{"restart":["skip"]}}`, `"LDAP"`, `"ldap"`},
+		"case and alias":          {`{"Mailbox":{"restart":["skip"]},"mailbox":{"restart":["skip"]},"mailboxd":{"restart":["skip"]}}`, `"Mailbox"`, `"mailbox"`},
 	} {
-		hooks, err := ParseHooks([]byte(json))
+		hooks, err := ParseHooks([]byte(tc.json))
 		require.NoError(t, err, name)
 
-		_, err = NewHookBackend(ctl, hooks)
+		_, err = NewHookBackend(context.Background(), ctl, hooks)
 		require.ErrorIs(t, err, ErrHooks, name)
+		assert.Contains(t, err.Error(), tc.first, name)
+		assert.Contains(t, err.Error(), tc.second, name)
 	}
-
-	hooks, err := ParseHooks([]byte(`{"mailboxd":{"restart":["skip"]},"mailbox":{"restart":["skip"]}}`))
-	require.NoError(t, err)
-
-	_, err = NewHookBackend(ctl, hooks)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"mailbox"`)
-	assert.Contains(t, err.Error(), `"mailboxd"`)
 }
 
 // TestServiceManager_OverHookBackendHasNoSystemdMode pins the hybrid restart

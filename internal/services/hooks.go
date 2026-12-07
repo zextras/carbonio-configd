@@ -90,12 +90,16 @@ func ParseHooks(data []byte) (Hooks, error) {
 
 // NewHookBackend builds the backend for hooks; every specification is parsed
 // here, so an invalid one fails at startup. A key is a registry name, one of
-// its aliases or the wildcard; entries are stored under the canonical name, and
-// two keys naming the same service are an error. ctl provides the registry
-// (names, pid files, process identities) and the sys.System.
-func NewHookBackend(ctl *Controller, hooks Hooks) (*HookBackend, error) {
+// its aliases or the wildcard, and its entry is stored under the canonical
+// name. When a service has its canonical key and aliases, the canonical key's
+// entry wins and the alias entries are ignored with a warning; when no key is
+// canonical (two aliases, or two case variants), the file is an error, since
+// no entry can be preferred. ctl provides the registry (names, pid files,
+// process identities) and the sys.System.
+func NewHookBackend(ctx context.Context, ctl *Controller, hooks Hooks) (*HookBackend, error) {
+	ctx = logger.ContextWithComponentOnce(ctx, "services")
 	b := &HookBackend{ctl: ctl, env: ctl.env, hooks: map[string]map[string][]hookSpec{}}
-	keyOf := map[string]string{}
+	keysOf := map[string][]string{}
 
 	for _, svc := range slices.Sorted(maps.Keys(hooks)) {
 		name := strings.ToLower(svc)
@@ -109,13 +113,16 @@ func NewHookBackend(ctl *Controller, hooks Hooks) (*HookBackend, error) {
 			name = def.Name
 		}
 
-		if first, dup := keyOf[name]; dup {
-			return nil, fmt.Errorf("%w: keys %q and %q name the same service %q", ErrHooks, first, svc, name)
+		keysOf[name] = append(keysOf[name], svc)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(keysOf)) {
+		key, err := hookKeyFor(ctx, name, keysOf[name])
+		if err != nil {
+			return nil, err
 		}
 
-		keyOf[name] = svc
-
-		parsed, err := parseServiceHooks(ctl, svc, hooks[svc])
+		parsed, err := parseServiceHooks(ctl, key, hooks[key])
 		if err != nil {
 			return nil, err
 		}
@@ -124,6 +131,41 @@ func NewHookBackend(ctl *Controller, hooks Hooks) (*HookBackend, error) {
 	}
 
 	return b, nil
+}
+
+// hookKeyFor picks, among the sorted keys of the hooks file that name the
+// service name, the one whose entry applies: the only key, or the one spelled
+// as the canonical name when the others are aliases (those are logged and
+// ignored). Anything else is ambiguous and an error naming the first two keys
+// spelled as the name, or the first two keys when none is.
+func hookKeyFor(ctx context.Context, name string, keys []string) (string, error) {
+	if len(keys) == 1 {
+		return keys[0], nil
+	}
+
+	var spelled []string
+
+	for _, k := range keys {
+		if strings.EqualFold(k, name) {
+			spelled = append(spelled, k)
+		}
+	}
+
+	switch {
+	case len(spelled) == 0:
+		return "", fmt.Errorf("%w: keys %q and %q name the same service %q", ErrHooks, keys[0], keys[1], name)
+	case len(spelled) > 1:
+		return "", fmt.Errorf("%w: keys %q and %q name the same service %q", ErrHooks, spelled[0], spelled[1], name)
+	}
+
+	for _, k := range keys {
+		if k != spelled[0] {
+			logger.WarnContext(ctx, "service hooks: alias key ignored, the canonical key wins",
+				"service", name, "canonical_key", spelled[0], "ignored_key", k)
+		}
+	}
+
+	return spelled[0], nil
 }
 
 // parseServiceHooks parses the per-action hook lists of service svc.
