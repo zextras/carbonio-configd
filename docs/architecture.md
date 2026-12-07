@@ -193,7 +193,7 @@ that is not a REWRITE. See [restart-behavior.md](restart-behavior.md) for the fu
 with `sys.Proc.Signal` and `sys.Exec` instead, so it is covered by `sys.ReadOnly` (shadow) and the
 `systest` fakes like everything else. `buildRuntime` creates the one `ServiceManager` and injects it
 into `configmgr.NewConfigManager`; the config-driven restarts, the watchdog and status checks share
-it. A hooks file with an unknown service, action or hook is a startup error. The hooks are also
+it. A hooks file with an unknown service, action or hook, or with two keys naming the same service (an alias and its canonical name), is a startup error. The hooks are also
 validated against the first parsed `zmconfigd.cf` (`runtime.validateHooks`, called from the main loop
 as `checkHooks`): every service a `RESTART` line of an in-scope section names or cascades into
 through `DEPENDS` needs a `restart` hook, and every service the watchdog monitors a `status` hook; a
