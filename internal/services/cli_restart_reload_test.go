@@ -179,6 +179,29 @@ func TestServiceReload_Legacy_MTA_RestartsEnabledDeps(t *testing.T) {
 	}
 }
 
+// TestControlProcess_Legacy_SaslRestartsSaslauthd pins CO-4996: the `sasl`
+// name of configd.cf's `RESTART mta sasl` resolves to saslauthd, so a legacy
+// restart of it stops and starts the daemon instead of failing with
+// "unknown service: sasl".
+func TestControlProcess_Legacy_SaslRestartsSaslauthd(t *testing.T) {
+	t.Parallel()
+
+	ctl, _ := newFakeController(t)
+
+	ctl.pinMode(false)
+
+	calls := stubMTADeps(t, ctl, true, false)
+
+	if err := NewServiceManager(ctl).ControlProcess(context.Background(), "sasl", ActionRestart); err != nil {
+		t.Fatalf("ControlProcess(sasl, restart): %v", err)
+	}
+
+	want := []string{svcSaslauthd + " stop", svcSaslauthd + " start"}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("saslauthd calls = %q, want %q", *calls, want)
+	}
+}
+
 // TestServiceReload_Legacy_MTA_NativeReload is the regression guard for the
 // cli.go:279 bug: ServiceReload used to try ctl.Systemctl("reload") in every
 // mode, and its only fallback was a hard stopService+startService — for MTA

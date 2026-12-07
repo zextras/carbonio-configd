@@ -267,7 +267,7 @@ func (p *Policy) act(ctx context.Context, reqs []request) []bool {
 // errFor returns the part of err, the error of a shared reload, that concerns
 // service: its own *services.UnresolvedServiceError, or else the failure of the
 // systemctl call, which concerns every service whose units were in it. A
-// service configd cannot map to units ("sasl", say) thus fails alone and does
+// service configd cannot map to units ("bogus", say) thus fails alone and does
 // not hold back the reload of the others.
 func errFor(err error, service string) error {
 	errs := []error{err}

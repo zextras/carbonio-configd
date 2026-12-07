@@ -59,6 +59,24 @@ func TestServiceTryReloadOrRestart_SharedUnitsOnce(t *testing.T) {
 		callsWithPrefix(f, systemctlBin))
 }
 
+// TestServiceTryReloadOrRestart_MTAAndSasl pins CO-4996: configd.cf's
+// `RESTART mta sasl` names `sasl`, an alias of saslauthd, and the postfix and
+// saslauthd units go to one systemctl call with no unresolved service.
+func TestServiceTryReloadOrRestart_MTAAndSasl(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	ctl.pinMode(true)
+
+	require.NoError(t, ctl.ServiceTryReloadOrRestart(context.Background(), "mta", "sasl"))
+
+	calls := callsWithPrefix(f, systemctlBin)
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0], "try-reload-or-restart")
+	assert.Contains(t, calls[0], "carbonio-postfix.service")
+	assert.Contains(t, calls[0], "carbonio-saslauthd.service")
+}
+
 // TestServiceTryReloadOrRestart_UnresolvedServiceFailsAlone: a service that
 // cannot be mapped to units is reported on its own and does not stop the
 // systemctl call for the others.
