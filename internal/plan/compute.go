@@ -174,13 +174,15 @@ func SectionEnabled(name string, enabled func(service string) bool) bool {
 
 // sectionServiceMap maps a configd.cf SECTION name to the node service that
 // must be enabled for the section to be processed. Ported verbatim from the
-// legacy zmconfigd (jylibs/mtaconfig.py sectionMap).
+// legacy zmconfigd (jylibs/mtaconfig.py sectionMap), plus freshclam, split
+// out of the antivirus section (CO-5002).
 var sectionServiceMap = map[string]string{
-	"amavis":  "mta",
-	"dhparam": "!dhparam",
-	"sasl":    "mta",
-	"webxml":  "mailbox",
-	"nginx":   "proxy",
+	"amavis":    "mta",
+	"dhparam":   "!dhparam",
+	"freshclam": "antivirus",
+	"sasl":      "mta",
+	"webxml":    "mailbox",
+	"nginx":     "proxy",
 }
 
 func (b *builder) inScope(name string) bool {
@@ -531,6 +533,10 @@ func (b *builder) compileSectionRestarts(
 			// jylibs/state.py ("archiving not enabled, skipping stop").
 		case name == "opendkim" && b.cur.ServiceEnabled("mta"):
 			// With the MTA enabled opendkim is restarted rather than stopped.
+			addRestart(dst, name, ActionRestart, sn, reasons)
+		case (name == "clamd" || name == "freshclam") && b.cur.ServiceEnabled("antivirus"):
+			// clamd and freshclam are components of the antivirus composite and
+			// never appear in zimbraServiceEnabled: restarted, not stopped.
 			addRestart(dst, name, ActionRestart, sn, reasons)
 		default:
 			addRestart(dst, name, ActionStop, sn, reasons)

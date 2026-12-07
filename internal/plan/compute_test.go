@@ -359,6 +359,46 @@ func TestCompute_DisabledServiceIsNotRestarted(t *testing.T) {
 	}, restartNames(&p))
 }
 
+// TestCompute_AntivirusComponentsRestartedWhenAntivirusEnabled pins that clamd
+// and freshclam, which never appear in zimbraServiceEnabled, are restarted
+// (not stopped) when antivirus is enabled, and that the freshclam section is
+// processed on antivirus nodes only.
+func TestCompute_AntivirusComponentsRestartedWhenAntivirusEnabled(t *testing.T) {
+	t.Parallel()
+
+	conf := &config.MtaConfig{Sections: map[string]*config.MtaConfigSection{
+		"antivirus": {Name: "antivirus", Restarts: set("clamd"), RequiredVars: map[string]string{"c": "VAR"}},
+		"freshclam": {Name: "freshclam", Restarts: set("freshclam"), RequiredVars: map[string]string{"f": "VAR"}},
+	}}
+	prev := map[string]string{"c": "1", "f": "1"}
+	cur := map[string]string{"c": "2", "f": "2"}
+
+	for _, tc := range []struct {
+		name     string
+		services []string
+		want     Action
+	}{
+		{"antivirus enabled", []string{"mta", "antivirus"}, ActionRestart},
+		{"antivirus disabled", []string{"mta"}, ""}, // neither section is processed
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p, err := Compute(Input{
+				Prev:    snap(tc.services, prev),
+				Cur:     snap(tc.services, cur),
+				Conf:    conf,
+				Tracked: map[string]string{"mta": "running", "antivirus": "running"},
+			})
+			require.NoError(t, err)
+
+			got := restartNames(&p)
+			assert.Equal(t, tc.want, got["clamd"])
+			assert.Equal(t, tc.want, got["freshclam"])
+		})
+	}
+}
+
 func TestCompute_ServiceStatusChanges(t *testing.T) {
 	t.Parallel()
 

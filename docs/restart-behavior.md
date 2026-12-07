@@ -42,6 +42,9 @@ For each `RESTART` service of a restarting section the plan records:
 
 - `restart` when the service is enabled on the node;
 - `opendkim`: `restart` when the MTA is enabled, even if opendkim itself is not;
+- `clamd`, `freshclam`: `restart` when `antivirus` is enabled. They are components of
+  `antivirus` and never appear in `zimbraServiceEnabled`. The `freshclam` section is
+  processed only on nodes with `antivirus` enabled;
 - `archiving`: never stopped when disabled;
 - `stop` for any other disabled service.
 
