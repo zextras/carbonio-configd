@@ -258,6 +258,7 @@ Accepted aliases (resolved before lookup; they never appear in listings):
 | `service` | `store` |
 | `zmconfigd`, `config-service` | `configd` |
 | `directory`, `directory-server` | `ldap` |
+| `sasl` | `saslauthd` |
 
 `amavis`, `antispam-db`, `appserver-db`, `clamd` and `mailbox` are *components*:
 addressable one by one, but `control` walks their composite (`store`,
