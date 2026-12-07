@@ -28,7 +28,9 @@ package restart
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zextras/carbonio-configd/internal/logger"
@@ -248,7 +250,7 @@ func (p *Policy) act(ctx context.Context, reqs []request) []bool {
 
 		switch {
 		case batched(r):
-			retry[i] = p.settle(ctx, r, err)
+			retry[i] = p.settle(ctx, r, errFor(err, r.service))
 		case !sd:
 			retry[i] = p.queueLegacy(ctx, r)
 		case plan.Classify(r.action, r.service, true) == plan.ActionPendingRestart:
@@ -260,6 +262,33 @@ func (p *Policy) act(ctx context.Context, reqs []request) []bool {
 	}
 
 	return retry
+}
+
+// errFor returns the part of err, the error of a shared reload, that concerns
+// service: its own *services.UnresolvedServiceError, or else the failure of the
+// systemctl call, which concerns every service whose units were in it. A
+// service configd cannot map to units ("sasl", say) thus fails alone and does
+// not hold back the reload of the others.
+func errFor(err error, service string) error {
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = joined.Unwrap()
+	}
+
+	var shared []error
+
+	for _, e := range errs {
+		var unresolved *services.UnresolvedServiceError
+
+		switch {
+		case !errors.As(e, &unresolved):
+			shared = append(shared, e)
+		case strings.EqualFold(unresolved.Service, service):
+			return e
+		}
+	}
+
+	return errors.Join(shared...)
 }
 
 // queueLegacy hands the restart to the manager; it returns true when the

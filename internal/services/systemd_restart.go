@@ -6,6 +6,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,18 @@ import (
 // unit that is not running alone.
 const tryReloadOrRestartAction = "try-reload-or-restart"
 
+// UnresolvedServiceError is the error ServiceTryReloadOrRestart reports for a
+// service it cannot map to systemd units (unknown name, or no unit). It
+// concerns that service only: the units of the others are still reloaded.
+type UnresolvedServiceError struct {
+	Service string
+	Err     error
+}
+
+func (e *UnresolvedServiceError) Error() string { return e.Err.Error() }
+
+func (e *UnresolvedServiceError) Unwrap() error { return e.Err }
+
 // ServiceTryReloadOrRestart applies a config change to running services on a
 // systemd host with one "systemctl try-reload-or-restart <units>" for the
 // units of all of them, each unit listed once: the units that can reload do so,
@@ -30,15 +43,23 @@ const tryReloadOrRestartAction = "try-reload-or-restart"
 // that arrives while it re-executes after the first one (CO-4987). Services
 // whose lifecycle configd only observes are left alone. It never touches a
 // process directly; the caller must be in systemd mode.
+//
+// The error joins an *UnresolvedServiceError for each service without units
+// and the failure of the systemctl call, which concerns all the others.
 func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...string) error {
 	ctx = logger.ContextWithComponentOnce(ctx, serviceCliComponent)
 
-	var units []string
+	var (
+		units []string
+		errs  []error
+	)
 
 	for _, name := range names {
 		def := c.LookupService(name)
 		if def == nil {
-			return fmt.Errorf(errUnknownService, name)
+			errs = append(errs, &UnresolvedServiceError{name, fmt.Errorf(errUnknownService, name)})
+
+			continue
 		}
 
 		if def.ExternallyManaged {
@@ -48,7 +69,9 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 		}
 
 		if len(def.SystemdUnits) == 0 {
-			return fmt.Errorf("service %s has no systemd unit", name)
+			errs = append(errs, &UnresolvedServiceError{name, fmt.Errorf("service %s has no systemd unit", name)})
+
+			continue
 		}
 
 		for _, unit := range def.SystemdUnits {
@@ -58,10 +81,15 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 		}
 	}
 
-	if len(units) == 0 {
-		return nil
+	if len(units) > 0 {
+		errs = append(errs, c.tryReloadOrRestartUnits(ctx, names, units))
 	}
 
+	return errors.Join(errs...)
+}
+
+// tryReloadOrRestartUnits runs the systemctl call of ServiceTryReloadOrRestart.
+func (c *Controller) tryReloadOrRestartUnits(ctx context.Context, names, units []string) error {
 	if !c.systemd.IsBooted() {
 		return ErrSystemdNotBooted
 	}

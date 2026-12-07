@@ -59,6 +59,26 @@ func TestServiceTryReloadOrRestart_SharedUnitsOnce(t *testing.T) {
 		callsWithPrefix(f, systemctlBin))
 }
 
+// TestServiceTryReloadOrRestart_UnresolvedServiceFailsAlone: a service that
+// cannot be mapped to units is reported on its own and does not stop the
+// systemctl call for the others.
+func TestServiceTryReloadOrRestart_UnresolvedServiceFailsAlone(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t, WithRegistry(systemdTestRegistry()))
+	ctl.pinMode(true)
+
+	err := ctl.ServiceTryReloadOrRestart(context.Background(), "nope", "single", "nounit")
+
+	var unresolved *UnresolvedServiceError
+
+	require.ErrorAs(t, err, &unresolved)
+	assert.ErrorContains(t, err, "unknown service")
+	assert.ErrorContains(t, err, "no systemd unit")
+	assert.Equal(t, []string{systemctlBin + " try-reload-or-restart carbonio-single.service"},
+		callsWithPrefix(f, systemctlBin))
+}
+
 func TestServiceTryReloadOrRestart_Errors(t *testing.T) {
 	t.Parallel()
 

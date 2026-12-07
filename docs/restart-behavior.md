@@ -189,10 +189,11 @@ amavisd dies on a second SIGHUP that arrives while it re-executes after the firs
 A failing systemd action (`try-reload-or-restart`, `start`, `stop`) is carried and retried by the
 next cycles, up to 3 attempts, then dropped with an ERROR line; the units' own `Restart=` handles
 crashes. `systemctl` does not say which unit of the shared call failed, so a failed call carries
-every restart of the cycle; the units that did reload are reloaded again by the retry. Debounce
-applies as for legacy restarts (the action is decided once the quiet period elapsed). The shared
-restart call runs first, then the starts and stops in plan order (sorted by service name), not in
-start order; ordering between units is systemd's (`After=`/`Requires=`).
+every restart of the cycle; the units that did reload are reloaded again by the retry. A service
+configd cannot map to units (an unknown name, or no unit) fails on its own and does not hold back
+the others. Debounce applies as for legacy restarts (the action is decided once the quiet period
+elapsed). The shared restart call runs first, then the starts and stops in plan order (sorted by
+service name), not in start order; ordering between units is systemd's (`After=`/`Requires=`).
 
 ## Restart settings
 
