@@ -278,10 +278,11 @@ func (c *Controller) defaultRegistry() map[string]*ServiceDef {
 				"--config-file=" + c.p.conf + "/freshclam.conf",
 				"--quiet", "-d", "--checks=12", "--foreground=true",
 			},
-			Detached:    true,
-			UseSDNotify: true,
-			PidFile:     c.p.run + "/freshclam.pid",
-			ProcessName: c.p.common + "/bin/freshclam",
+			Detached:      true,
+			UseSDNotify:   true,
+			PidFile:       c.p.run + "/freshclam.pid",
+			ProcessName:   c.p.common + "/bin/freshclam",
+			ConfigRewrite: []string{svcFreshclam},
 		},
 		svcSaslauthd: {
 			Name:          svcSaslauthd,
@@ -367,7 +368,7 @@ func (c *Controller) defaultRegistry() map[string]*ServiceDef {
 			ForceMembersNoRewrite: true,
 			MemberApplies:         c.amavisMemberApplies,
 			DetailMember:          svcClamd,
-			ConfigRewrite:         []string{svcAntivirus},
+			ConfigRewrite:         []string{svcAntivirus, svcFreshclam},
 		},
 		svcAntispamDB: {
 			Name:         svcAntispamDB,
@@ -422,7 +423,7 @@ func (c *Controller) defaultRegistry() map[string]*ServiceDef {
 				ReloadRestartsDependencies: true,
 			},
 			Dependencies:  []string{svcSaslauthd, svcMilter},
-			ConfigRewrite: []string{svcAntispam, svcAntivirus, svcOpendkim, serviceMTA, svcSasl},
+			ConfigRewrite: []string{svcAntispam, svcAntivirus, svcFreshclam, svcOpendkim, serviceMTA, svcSasl},
 		},
 		svcProxy: {
 			Name:         svcProxy,

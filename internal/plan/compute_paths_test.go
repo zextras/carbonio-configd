@@ -35,6 +35,8 @@ func TestSectionEnabled(t *testing.T) {
 		{"own name disabled", "mta", nil, false},
 		{"mapped to another service", "amavis", []string{"mta"}, true},
 		{"mapped service disabled", "nginx", []string{"mta"}, false},
+		{"freshclam follows antivirus", "freshclam", []string{"antivirus"}, true},
+		{"freshclam without antivirus", "freshclam", []string{"mta"}, false},
 		{"negated mapping holds when disabled", "dhparam", nil, true},
 		{"negated mapping fails when enabled", "dhparam", []string{"dhparam"}, false},
 	}
