@@ -18,6 +18,7 @@ import (
 	"github.com/zextras/carbonio-configd/internal/logger"
 	"github.com/zextras/carbonio-configd/internal/plan"
 	"github.com/zextras/carbonio-configd/internal/restart"
+	"github.com/zextras/carbonio-configd/internal/services"
 )
 
 type applied struct {
@@ -161,6 +162,23 @@ func TestApply_Systemd_FailedBatchIsRetriedAsAWhole(t *testing.T) {
 	carry := h.policy.Apply(t.Context(), pl, restart.Settings{Enabled: true})
 
 	assert.Equal(t, []plan.Restart{req("amavis"), req("antispam")}, carry)
+}
+
+// TestApply_Systemd_UnresolvedServiceFailsAlone pins the sasl case of the
+// configd.cf "RESTART mta sasl": a service configd cannot map to units fails on
+// its own, and the reload of the others in the same call stands.
+func TestApply_Systemd_UnresolvedServiceFailsAlone(t *testing.T) {
+	t.Parallel()
+
+	h, sd := newSystemdHarness(true)
+	sd.err["sasl"] = &services.UnresolvedServiceError{Service: "sasl", Err: errors.New("unknown service: sasl")}
+
+	pl := &plan.Plan{Restarts: []plan.Restart{req("mta"), req("sasl")}}
+
+	carry := h.policy.Apply(t.Context(), pl, restart.Settings{Enabled: true})
+
+	assert.Equal(t, [][]string{{"mta", "sasl"}}, sd.reloads)
+	assert.Equal(t, []plan.Restart{req("sasl")}, carry, "only the unresolved service is retried")
 }
 
 // TestApply_Systemd_DebouncedAndPlanRestartsShareTheCall covers a debounce
