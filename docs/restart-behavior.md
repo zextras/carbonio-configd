@@ -327,9 +327,13 @@ LDAP-facing names, by `services.MapLDAPServiceToRegistry` (`discovery.go`). The 
 **Composites and components.** `store`, `antivirus` and `antispam` are composites
 (`ServiceDef.Members`): `start` runs the members in order, `stop` in reverse, a failed
 member stop does not prevent the others from stopping (the errors are joined), and
-`status` reports the members. Their members (`appserver-db`, `mailbox`, `amavis`, `clamd`,
-`freshclam`, `antispam-db`) are *components*: addressable with `configd service <verb>
-<name>` but not iterated by `configd control` (`ControlServiceNames` excludes them).
+`status` reports the members. `status` needs every applicable member running (a composite
+with none on the host is not running), but `configd control stop`, and so the stop half of
+`control restart`, stops a composite as soon as any applicable member runs. Their members
+(`appserver-db`, `mailbox`, `amavis`, `clamd`, `antispam-db`) are *components*: addressable
+with `configd service <verb> <name>` but not iterated by `configd control`
+(`ControlServiceNames` excludes them). `freshclam` is not a component: `control` stops it on
+its own first, so `antivirus` (hence `clamd`) must still be stopped once `freshclam` is down.
 `mailbox` declares `appserver-db` as `Wants`: a failing database start is logged and the JVM
 start goes on, as legacy `zmmailboxdctl` does. `antispam` is idle (every verb a successful
 no-op, silent `status`) when LDAP does not list `antispam` for this host.

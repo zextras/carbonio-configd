@@ -268,6 +268,9 @@ Composites start their members in order (with `norewrite` for the members of
 `store` and `antivirus`, after regenerating the composite's own configuration
 once). `store` stops in reverse order (JVM first, database last);
 `antivirus` and `antispam` stop in start order, as the legacy scripts do.
+`control stop` stops a composite when any applicable member runs; `status` (and
+`control status`) reports it as running only when every applicable member does,
+and a composite with no applicable member on the host is not running.
 
 #### MariaDB safe stop
 
@@ -302,6 +305,11 @@ services (`service-discover`, which runs under its own systemd unit) are not pro
 not start them and cannot fix them, and the unit can still be activating when the check runs.
 Remote hosts (`zmcontrol -H`) are not supported here, the wrapper rejects `-H`;
 use `/opt/zextras/libexec/zmrc`.
+
+`control stop` (and the stop half of `restart`) stops a composite (`store`, `antivirus`, `antispam`)
+when *any* of its applicable members is running, so a member that is already down, such as
+`freshclam`, which `control` stops on its own first, does not keep `clamd` running. `control status`
+still reports a composite as running only when *every* applicable member runs.
 
 With a `<module>`, `start`, `stop` and `restart` (and their aliases) control one Carbonio Advanced
 module, or with `<service>` one of its services, instead of every service of the host. The request
