@@ -52,6 +52,7 @@ spec:
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '25'))
+        disableConcurrentBuilds()
         skipDefaultCheckout()
         timeout(time: 2, unit: 'HOURS')
     }
