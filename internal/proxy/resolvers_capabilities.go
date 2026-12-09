@@ -219,7 +219,7 @@ func (g *Generator) resolveIMAPCapabilities(ctx context.Context) (any, error) {
 		imapCapIMAPRev1, imapCapID, imapCapLiteral, imapCapSASLIR, imapCapIDLE, imapCapNAMESPACE,
 		"ACL", "BINARY", "CATENATE", "CHILDREN", "CONDSTORE", "ENABLE",
 		"ESEARCH", "ESORT", "I18NLEVEL=1", "LIST-EXTENDED", "LIST-STATUS",
-		"MULTIAPPEND", "QRESYNC", "QUOTA", "RIGHTS=ektx", "SEARCHRES",
+		"MULTIAPPEND", "QRESYNC", "RIGHTS=ektx", "SEARCHRES",
 		"SORT", "THREAD=ORDEREDSUBJECT", "UIDPLUS", "UNSELECT", "WITHIN", "XLIST",
 	}
 
