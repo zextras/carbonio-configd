@@ -21,6 +21,10 @@ import (
 // unit that is not running alone.
 const tryReloadOrRestartAction = "try-reload-or-restart"
 
+// tryRestartAction is the systemctl verb for the units of services marked
+// RestartOnConfigChange: restart them if they are running, never reload.
+const tryRestartAction = "try-restart"
+
 // UnresolvedServiceError is the error ServiceTryReloadOrRestart reports for a
 // service it cannot map to systemd units (unknown name, or no unit). It
 // concerns that service only: the units of the others are still reloaded.
@@ -40,9 +44,11 @@ func (e *UnresolvedServiceError) Unwrap() error { return e.Err }
 // (starting it is a separate decision). A unit shared by several services
 // (carbonio-mailthreat.service is in amavis, antivirus and antispam) is
 // therefore reloaded once, not once per service: amavisd dies on a second HUP
-// that arrives while it re-executes after the first one (CO-4987). Services
-// whose lifecycle configd only observes are left alone. It never touches a
-// process directly; the caller must be in systemd mode.
+// that arrives while it re-executes after the first one (CO-4987). The units
+// of a service marked RestartOnConfigChange go to a second call,
+// "systemctl try-restart", and are left out of the first one. Services whose
+// lifecycle configd only observes are left alone. It never touches a process
+// directly; the caller must be in systemd mode.
 //
 // The error joins an *UnresolvedServiceError for each service without units
 // and the failure of the systemctl call, which concerns all the others.
@@ -50,8 +56,8 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 	ctx = logger.ContextWithComponentOnce(ctx, serviceCliComponent)
 
 	var (
-		units []string
-		errs  []error
+		units, restartUnits []string
+		errs                []error
 	)
 
 	for _, name := range names {
@@ -74,35 +80,47 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 			continue
 		}
 
+		dst := &units
+		if def.RestartOnConfigChange {
+			dst = &restartUnits
+		}
+
 		for _, unit := range def.SystemdUnits {
-			if !slices.Contains(units, unit) {
-				units = append(units, unit)
+			if !slices.Contains(*dst, unit) {
+				*dst = append(*dst, unit)
 			}
 		}
 	}
 
+	// A unit that is restarted is not also reloaded.
+	units = slices.DeleteFunc(units, func(u string) bool { return slices.Contains(restartUnits, u) })
+
 	if len(units) > 0 {
-		errs = append(errs, c.tryReloadOrRestartUnits(ctx, names, units))
+		errs = append(errs, c.systemctlUnits(ctx, tryReloadOrRestartAction, names, units))
+	}
+
+	if len(restartUnits) > 0 {
+		errs = append(errs, c.systemctlUnits(ctx, tryRestartAction, names, restartUnits))
 	}
 
 	return errors.Join(errs...)
 }
 
-// tryReloadOrRestartUnits runs the systemctl call of ServiceTryReloadOrRestart.
-func (c *Controller) tryReloadOrRestartUnits(ctx context.Context, names, units []string) error {
+// systemctlUnits runs one systemctl call of ServiceTryReloadOrRestart.
+func (c *Controller) systemctlUnits(ctx context.Context, action string, names, units []string) error {
 	if !c.systemd.IsBooted() {
 		return ErrSystemdNotBooted
 	}
 
 	logger.InfoContext(ctx, "Reloading or restarting services via systemctl",
-		"services", names, "units", units)
+		"action", action, "services", names, "units", units)
 
-	args := append([]string{tryReloadOrRestartAction}, units...)
+	args := append([]string{action}, units...)
 
 	// #nosec G204 — fixed binary path; the units come from the internal registry
 	output, err := sys.CombinedOutput(ctx, c.env.Exec, systemctlBin, args...)
 	if err != nil {
-		return fmt.Errorf("%s %s: %s: %w", tryReloadOrRestartAction, strings.Join(units, " "),
+		return fmt.Errorf("%s %s: %s: %w", action, strings.Join(units, " "),
 			strings.TrimSpace(string(output)), err)
 	}
 

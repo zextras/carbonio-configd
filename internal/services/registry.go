@@ -109,6 +109,12 @@ type ServiceDef struct {
 	// it in doStartup, omits it from %allservices/%stoporder, and only ever
 	// runs `systemctl is-active service-discover.service` for status.
 	ExternallyManaged bool
+	// RestartOnConfigChange marks services whose unit reload does not re-read
+	// the configuration: a systemd-mode config restart restarts their units
+	// (systemctl try-restart) instead of reloading them. clamd is the only
+	// one: carbonio-antivirus.service reloads with SIGUSR2, which reloads the
+	// signature database and leaves clamd.conf unread.
+	RestartOnConfigChange bool
 
 	// Members makes the service a composite: its lifecycle is the lifecycle of
 	// the listed registry services, started in this order (legacy zmstorectl
@@ -355,6 +361,8 @@ func (c *Controller) defaultRegistry() map[string]*ServiceDef {
 			ConfigRewrite: []string{svcAntivirus},
 			Setup:         []Step{{Mkdir: []string{c.p.clamdDir}}},
 			Component:     true,
+			// SIGUSR2 (the unit's reload) does not re-read clamd.conf.
+			RestartOnConfigChange: true,
 		},
 		// antivirus is legacy zmantivirusctl: amavisd (+amavis-mc), clamd and
 		// freshclam, started in that order and stopped in the same order.
