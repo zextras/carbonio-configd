@@ -422,8 +422,11 @@ func TestLDAPWatchSyncStreamWakesTheMainLoop(t *testing.T) {
 	require.Eventually(t, func() bool { return len(deps.reloadChan) == 1 }, 5*time.Second, time.Millisecond,
 		"one cycle for the change")
 	assert.Equal(t, 2, src.polls(), "one fingerprint read for the notification")
-	assert.Contains(t, string(deps.configManager.Metrics().Render()),
-		`configd_ldap_change_triggers_total{component="global",result="cycle_requested"} 1`)
+	// The trigger counts the change after it queues the reload: wait for it.
+	require.Eventually(t, func() bool {
+		return strings.Contains(string(deps.configManager.Metrics().Render()),
+			`configd_ldap_change_triggers_total{component="global",result="cycle_requested"} 1`)
+	}, 5*time.Second, time.Millisecond, "the change is counted")
 }
 
 // A subscriber that reports the directory cannot stream leaves the watcher
