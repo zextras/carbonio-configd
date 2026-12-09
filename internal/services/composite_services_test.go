@@ -812,3 +812,109 @@ func TestAntispam_DefaultRegistryIdleWithoutLDAPService(t *testing.T) {
 		t.Error("only IdleWhenDisabled services can be disabled")
 	}
 }
+
+// --- stop decision and status of a partly running composite ---
+
+func TestCompositeStatus_NoApplicableMemberIsNotRunning(t *testing.T) {
+	t.Parallel()
+
+	ctl, _, _ := compositeFixture(t, ServiceDef{
+		MemberApplies: func(context.Context, string) bool { return false },
+	}, nil, nil)
+	ctx := context.Background()
+
+	if up, err := ctl.ServiceStatus(ctx, "comp"); err != nil || up {
+		t.Errorf("composite with no applicable member: status = %v, %v; want not running", up, err)
+	}
+
+	if up, err := ctl.ServiceRunningForStop(ctx, "comp", ctl.ServiceStatus); err != nil || up {
+		t.Errorf("composite with no applicable member: running for stop = %v, %v; want false", up, err)
+	}
+
+	// antispam on a host without the antispam database and amavisd.
+	bare, _ := newFakeController(t)
+	if up, err := bare.ServiceStatus(ctx, "antispam"); err != nil || up {
+		t.Errorf("antispam without any member: status = %v, %v; want not running", up, err)
+	}
+}
+
+// Status keeps needing every applicable member: only the stop decision is "any".
+func TestCompositeStatus_PartlyRunningIsNotRunning(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	ctx := context.Background()
+
+	ctl.addProc(f.Proc, 600, ctl.p.common+"/sbin/clamd")
+
+	if up, err := ctl.ServiceStatus(ctx, "antivirus"); err != nil || up {
+		t.Errorf("antivirus status = %v, %v; want not running with freshclam down", up, err)
+	}
+
+	if down := ctl.NotRunningMembers(ctx, ctl.LookupService("antivirus")); !slices.Equal(down, []string{"freshclam"}) {
+		t.Errorf("NotRunningMembers = %v, want [freshclam]", down)
+	}
+}
+
+func TestServiceRunningForStop_AnyMemberRunning(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	ctx := context.Background()
+
+	stop := func() bool {
+		t.Helper()
+
+		up, err := ctl.ServiceRunningForStop(ctx, "antivirus", ctl.ServiceStatus)
+		if err != nil {
+			t.Fatalf("running for stop: %v", err)
+		}
+
+		return up
+	}
+
+	if stop() {
+		t.Error("nothing running: antivirus has nothing to stop")
+	}
+
+	ctl.addProc(f.Proc, 600, ctl.p.common+"/sbin/clamd")
+
+	if !stop() {
+		t.Error("clamd running with freshclam down: antivirus must be stopped")
+	}
+
+	if up, err := ctl.ServiceRunningForStop(ctx, "clamd", ctl.ServiceStatus); err != nil || !up {
+		t.Errorf("a plain service answers its own probe: %v, %v", up, err)
+	}
+
+	if _, err := ctl.ServiceRunningForStop(ctx, "no-such", ctl.ServiceStatus); err == nil {
+		t.Error("an unknown service must report the probe error")
+	}
+}
+
+func TestServiceRunningForStop_ProbeErrors(t *testing.T) {
+	t.Parallel()
+
+	ctl, _, _ := compositeFixture(t, ServiceDef{}, nil, nil)
+	ctx := context.Background()
+	errB := errors.New("probe-b")
+
+	probe := func(up string) func(context.Context, string) (bool, error) {
+		return func(_ context.Context, name string) (bool, error) {
+			if name == "b" {
+				return false, errB
+			}
+
+			return name == up, nil
+		}
+	}
+
+	if up, err := ctl.ServiceRunningForStop(ctx, "comp", probe("c")); err != nil || !up {
+		t.Errorf("a running member wins over a failing probe: %v, %v", up, err)
+	}
+
+	up, err := ctl.ServiceRunningForStop(ctx, "comp", probe(""))
+	if up || !errors.Is(err, errB) {
+		t.Errorf("nothing running and one probe failing: %v, %v; want false and the probe error", up, err)
+	}
+}

@@ -81,8 +81,11 @@ func (o *orchestrator) statusForStart(ctx context.Context, c *cliutil.Console, n
 // runningForStop reports whether name should be stopped. On a probe error the
 // service is assumed possibly running so the stop is still attempted (legacy
 // control.pl always invoked `<svc>ctl stop`; it never skipped on a failed probe).
+// A composite is stopped when any of its members runs, not only when all do
+// (see Controller.ServiceRunningForStop): freshclam stopped first must not keep
+// antivirus, and with it clamd, from being stopped.
 func (o *orchestrator) runningForStop(ctx context.Context, c *cliutil.Console, name string) bool {
-	running, err := o.svcStatus(ctx, name)
+	running, err := o.ctl.ServiceRunningForStop(ctx, name, o.svcStatus)
 	if err != nil {
 		c.Warn("Cannot determine status of %s: %v; attempting stop anyway", name, err)
 

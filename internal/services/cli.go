@@ -579,9 +579,15 @@ func (c *Controller) ServiceStatus(ctx context.Context, name string) (bool, erro
 	return c.runningPID(ctx, def) > 0 && c.companionsRunning(ctx, def), nil
 }
 
-// compositeStatus reports whether every applicable member of def is running.
+// compositeStatus reports whether every applicable member of def is running. A
+// composite with no applicable member on this host is not running.
 func (c *Controller) compositeStatus(ctx context.Context, def *ServiceDef) (bool, error) {
-	for _, member := range c.applicableMembers(ctx, def) {
+	members := c.applicableMembers(ctx, def)
+	if len(members) == 0 {
+		return false, nil
+	}
+
+	for _, member := range members {
 		running, err := c.ServiceStatus(ctx, member)
 		if err != nil || !running {
 			return false, err
@@ -589,6 +595,36 @@ func (c *Controller) compositeStatus(ctx context.Context, def *ServiceDef) (bool
 	}
 
 	return true, nil
+}
+
+// ServiceRunningForStop reports whether stopping name has anything to stop.
+// For a service it is probe(name); for a composite it is true as soon as any
+// applicable member is running (probe(member)), where status needs every one:
+// a composite with one member down (freshclam stopped on its own) must still
+// stop its running members. When no member is running, the probe errors are
+// returned so the caller can still attempt the stop.
+func (c *Controller) ServiceRunningForStop(
+	ctx context.Context, name string, probe func(context.Context, string) (bool, error),
+) (bool, error) {
+	def := c.LookupService(name)
+	if def == nil || len(def.Members) == 0 {
+		return probe(ctx, name)
+	}
+
+	var errs []error
+
+	for _, member := range c.applicableMembers(ctx, def) {
+		running, err := probe(ctx, member)
+		if running {
+			return true, nil
+		}
+
+		if err != nil {
+			errs = append(errs, fmt.Errorf(errMemberFmt, member, err))
+		}
+	}
+
+	return false, errors.Join(errs...)
 }
 
 // NotRunningMembers returns the display names of the applicable members of a
