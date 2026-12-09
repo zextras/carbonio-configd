@@ -80,34 +80,41 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 			continue
 		}
 
-		dst := &units
 		if def.RestartOnConfigChange {
-			dst = &restartUnits
-		}
-
-		for _, unit := range def.SystemdUnits {
-			if !slices.Contains(*dst, unit) {
-				*dst = append(*dst, unit)
-			}
+			restartUnits = appendMissing(restartUnits, def.SystemdUnits)
+		} else {
+			units = appendMissing(units, def.SystemdUnits)
 		}
 	}
 
 	// A unit that is restarted is not also reloaded.
 	units = slices.DeleteFunc(units, func(u string) bool { return slices.Contains(restartUnits, u) })
 
-	if len(units) > 0 {
-		errs = append(errs, c.systemctlUnits(ctx, tryReloadOrRestartAction, names, units))
-	}
-
-	if len(restartUnits) > 0 {
-		errs = append(errs, c.systemctlUnits(ctx, tryRestartAction, names, restartUnits))
-	}
+	errs = append(errs,
+		c.systemctlUnits(ctx, tryReloadOrRestartAction, names, units),
+		c.systemctlUnits(ctx, tryRestartAction, names, restartUnits))
 
 	return errors.Join(errs...)
 }
 
-// systemctlUnits runs one systemctl call of ServiceTryReloadOrRestart.
+// appendMissing appends to dst the units it does not hold yet, in order.
+func appendMissing(dst, units []string) []string {
+	for _, unit := range units {
+		if !slices.Contains(dst, unit) {
+			dst = append(dst, unit)
+		}
+	}
+
+	return dst
+}
+
+// systemctlUnits runs one systemctl call of ServiceTryReloadOrRestart; with no
+// units it does nothing.
 func (c *Controller) systemctlUnits(ctx context.Context, action string, names, units []string) error {
+	if len(units) == 0 {
+		return nil
+	}
+
 	if !c.systemd.IsBooted() {
 		return ErrSystemdNotBooted
 	}
