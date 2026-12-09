@@ -176,7 +176,9 @@ func (o *orchestrator) startEnabledServices(
 // "Done" and exited 0 for a service that `zmcontrol status` then reported
 // Stopped. Only the services whose stopped state fails `control status` count
 // (stats and logger by default are not), and a probe error is not evidence of a
-// stopped service.
+// stopped service. Externally managed services (service-discover) are skipped:
+// configd did not start them and cannot fix them, and their own unit may still
+// be activating when the check runs.
 func (o *orchestrator) verifyStarted(ctx context.Context, c *cliutil.Console, started []string) bool {
 	if len(started) == 0 {
 		return true
@@ -187,7 +189,8 @@ func (o *orchestrator) verifyStarted(ctx context.Context, c *cliutil.Console, st
 	ok := true
 
 	for _, name := range started {
-		if !statusCounts(counted, name) {
+		def := o.ctl.LookupService(name)
+		if def == nil || def.ExternallyManaged || !statusCounts(counted, name) {
 			continue
 		}
 
@@ -196,7 +199,6 @@ func (o *orchestrator) verifyStarted(ctx context.Context, c *cliutil.Console, st
 			continue
 		}
 
-		def := o.ctl.LookupService(name)
 		c.Errorf("%s is not running after start\n", def.DisplayName)
 
 		ok = false

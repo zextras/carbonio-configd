@@ -197,6 +197,55 @@ func TestControlStart_ServiceDownAfterStartFails(t *testing.T) {
 	}
 }
 
+// service-discover is started by its own systemd unit, so a probe that reports
+// it not running after start (the unit still activating at boot) must not fail
+// the run, while any other service that is down still does.
+func TestControlStart_ExternallyManagedNotVerified(t *testing.T) {
+	tests := []struct {
+		name       string
+		down       []string
+		wantRC     int
+		wantStderr string
+	}{
+		{name: "externally managed down", down: []string{"service-discover"}},
+		{
+			name:       "other service down still fails",
+			down:       []string{"service-discover", "proxy"},
+			wantRC:     1,
+			wantStderr: "proxy is not running after start\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fe := newFlowEnv(t, []string{"service-discover", "proxy"}, []string{"service-discover", "proxy"})
+			fe.running["ldap"], fe.running["configd"] = true, true
+			fe.o.ctl.LookupService("service-discover").ExternallyManaged = true
+
+			fe.o.svcStatus = func(_ context.Context, name string) (bool, error) {
+				if slices.Contains(tt.down, name) {
+					return fe.running[name] && !slices.Contains(fe.calls, "start "+name), nil
+				}
+
+				return true, nil
+			}
+
+			var out, errOut bytes.Buffer
+
+			if rc := fe.o.controlStart(context.Background(), newConsoleTo(&out, &errOut)); rc != tt.wantRC {
+				t.Errorf("rc = %d, want %d", rc, tt.wantRC)
+			}
+
+			if errOut.String() != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", errOut.String(), tt.wantStderr)
+			}
+
+			if want := []string{"start proxy"}; !slices.Equal(fe.calls, want) {
+				t.Errorf("calls = %v, want %v", fe.calls, want)
+			}
+		})
+	}
+}
 func TestControlStart_DiskWarning(t *testing.T) {
 	fe := newFlowEnv(t, []string{"mta"}, []string{"mta"})
 	fe.running["ldap"], fe.running["configd"] = true, true
