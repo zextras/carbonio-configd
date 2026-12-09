@@ -13,7 +13,7 @@ import (
 	"github.com/zextras/carbonio-configd/internal/services"
 )
 
-// compositeStopEnv is an orchestrator over the antivirus and antispam
+// compositeStopEnv is an orchestrator over the store, antivirus and antispam
 // composites of the default registry (same members, same order, freshclam not a
 // Component) whose members record their stops and go down when stopped.
 type compositeStopEnv struct {
@@ -40,6 +40,8 @@ func newCompositeStopEnv(t *testing.T, up ...string) *compositeStopEnv {
 		}
 	}
 
+	leaf("appserver-db", true)
+	leaf("mailbox", true)
 	leaf("antispam-db", true)
 	leaf("amavis", true)
 	leaf("clamd", true)
@@ -49,6 +51,10 @@ func newCompositeStopEnv(t *testing.T, up ...string) *compositeStopEnv {
 		Name: "antivirus", DisplayName: "antivirus",
 		Members:            []string{"amavis", "clamd", "freshclam"},
 		StopMembersForward: true,
+	}
+	registry["store"] = &services.ServiceDef{
+		Name: "store", DisplayName: "store",
+		Members: []string{"appserver-db", "mailbox"},
 	}
 	registry["antispam"] = &services.ServiceDef{
 		Name: "antispam", DisplayName: "antispam",
@@ -100,6 +106,13 @@ func TestControlStop_Composites(t *testing.T) {
 				"stop amavis", "stop clamd", "stop freshclam",
 				"stop antispam-db", "stop amavis",
 			},
+		},
+		{
+			// store stops its members in reverse start order: mailbox, then
+			// the database it still has running.
+			name:      "mailbox down, appserver-db running stops store",
+			up:        []string{"appserver-db"},
+			wantCalls: []string{"stop mailbox", "stop appserver-db"},
 		},
 		{
 			name:      "fully stopped composites are skipped",
