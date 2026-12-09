@@ -102,7 +102,8 @@ type ServiceDef struct {
 	UseSystemdForStatus bool
 	// ExternallyManaged marks services whose lifecycle configd only observes.
 	// Start, stop, restart and reload are no-ops in every mode; status still
-	// reports the service. service-discover is the only such service: it owns
+	// reports the service, but the post-start verification of `control start`
+	// does not probe it. service-discover is the only such service: it owns
 	// its own systemd unit (service-discover.service runs
 	// /usr/bin/service-discoverd as the service-discover user, enabled at
 	// boot), and legacy zmcontrol never touched it either — control.pl skips
