@@ -61,13 +61,16 @@ FROM --platform=$BUILDPLATFORM docker.io/library/ubuntu:jammy AS installer
 #                             expected SHA-256 of each deb; when set, the build
 #                             fails on a mismatch. Release builds MUST set all
 #                             three.
+# arch=all: both debs are Architecture: all, and the repository's InRelease
+# lists a binary-amd64 Packages.gz that does not match the one it serves
+# ("File has unexpected size"), so only the binary-all index is fetched.
 ARG CARBONIO_VERSION=
 ARG CARBONIO_CORE_SHA256=
 ARG CARBONIO_APPSERVER_CONF_SHA256=
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && printf 'deb [trusted=yes] https://repo.zextras.tools/repository/ubuntu-rc-jammy jammy main\n' \
+ && printf 'deb [trusted=yes arch=all] https://repo.zextras.tools/repository/ubuntu-rc-jammy jammy main\n' \
     > /etc/apt/sources.list.d/zextras.list \
  && apt-get update \
  && mkdir -p /core /tmp/debs && cd /tmp/debs \
