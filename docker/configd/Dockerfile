@@ -67,7 +67,7 @@ ARG CARBONIO_APPSERVER_CONF_SHA256=
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && printf 'deb [trusted=yes] https://repo.zextras.tools/repository/ubuntu-devel-jammy jammy main\n' \
+ && printf 'deb [trusted=yes] https://repo.zextras.tools/repository/ubuntu-rc-jammy jammy main\n' \
     > /etc/apt/sources.list.d/zextras.list \
  && apt-get update \
  && mkdir -p /core /tmp/debs && cd /tmp/debs \
