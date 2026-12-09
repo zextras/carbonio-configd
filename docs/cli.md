@@ -297,7 +297,9 @@ failures print `Error: some services failed to start|stop` and exit `1`.
 After the start loop `control start` probes each service it started once more (the services
 `control status` fails on, so not `stats` or `logger` by default): one that is not running
 prints `<name> is not running after start` and exits `1`, so a service that the config daemon
-restarted or that died right after its start is not reported as `Done`.
+restarted or that died right after its start is not reported as `Done`. Externally managed
+services (`service-discover`, which runs under its own systemd unit) are not probed: configd did
+not start them and cannot fix them, and the unit can still be activating when the check runs.
 Remote hosts (`zmcontrol -H`) are not supported here, the wrapper rejects `-H`;
 use `/opt/zextras/libexec/zmrc`.
 
