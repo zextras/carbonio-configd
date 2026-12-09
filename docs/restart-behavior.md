@@ -186,6 +186,11 @@ reloaded once: `carbonio-mailthreat.service` belongs to `amavis`, `antivirus` an
 amavisd dies on a second SIGHUP that arrives while it re-executes after the first one
 ([CO-4987](https://zextras.atlassian.net/browse/CO-4987)).
 
+`clamd` is the exception (`ServiceDef.RestartOnConfigChange`): the reload of
+`carbonio-antivirus.service` sends SIGUSR2, which reloads the signature database and does not
+re-read `clamd.conf`. Its unit goes to a second call, `systemctl try-restart`, and is left out of
+the `try-reload-or-restart` one.
+
 A failing systemd action (`try-reload-or-restart`, `start`, `stop`) is carried and retried by the
 next cycles, up to 3 attempts, then dropped with an ERROR line; the units' own `Restart=` handles
 crashes. `systemctl` does not say which unit of the shared call failed, so a failed call carries

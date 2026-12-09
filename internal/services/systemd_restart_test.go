@@ -59,6 +59,43 @@ func TestServiceTryReloadOrRestart_SharedUnitsOnce(t *testing.T) {
 		callsWithPrefix(f, systemctlBin))
 }
 
+// TestServiceTryReloadOrRestart_RestartOnConfigChange: the units of a service
+// whose reload does not re-read its configuration are restarted, in their own
+// call, and are not reloaded too when another service shares them.
+func TestServiceTryReloadOrRestart_RestartOnConfigChange(t *testing.T) {
+	t.Parallel()
+
+	reg := systemdTestRegistry()
+	reg["conf-restart"] = &ServiceDef{
+		Name: "conf-restart", SystemdUnits: []string{"carbonio-b.service"}, RestartOnConfigChange: true,
+	}
+
+	ctl, f := newFakeController(t, WithRegistry(reg))
+	ctl.pinMode(true)
+
+	require.NoError(t, ctl.ServiceTryReloadOrRestart(context.Background(), "multi", "conf-restart"))
+
+	assert.Equal(t, []string{
+		systemctlBin + " try-reload-or-restart carbonio-a.service",
+		systemctlBin + " try-restart carbonio-b.service",
+	}, callsWithPrefix(f, systemctlBin))
+}
+
+// TestServiceTryReloadOrRestart_ClamdIsRestarted pins that a clamd config
+// change restarts carbonio-antivirus.service: its reload (SIGUSR2) only
+// reloads the signature database and leaves clamd.conf unread.
+func TestServiceTryReloadOrRestart_ClamdIsRestarted(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	ctl.pinMode(true)
+
+	require.NoError(t, ctl.ServiceTryReloadOrRestart(context.Background(), "clamd"))
+
+	assert.Equal(t, []string{systemctlBin + " try-restart carbonio-antivirus.service"},
+		callsWithPrefix(f, systemctlBin))
+}
+
 // TestServiceTryReloadOrRestart_MTAAndSasl pins CO-4996: configd.cf's
 // `RESTART mta sasl` names `sasl`, an alias of saslauthd, and the postfix and
 // saslauthd units go to one systemctl call with no unresolved service.
