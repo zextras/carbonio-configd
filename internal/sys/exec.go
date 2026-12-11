@@ -29,7 +29,8 @@ type Cmd struct {
 	// entry replaces any inherited variable of the same name. Nil inherits
 	// the environment unchanged.
 	Env []string
-	// Dir is the working directory ("" keeps the caller's).
+	// Dir is the working directory ("" keeps the caller's for Run, "/" for
+	// Start).
 	Dir string
 	// Stdin feeds the child's standard input (nil: /dev/null).
 	Stdin io.Reader
@@ -261,6 +262,14 @@ func (r RealExec) Run(ctx context.Context, c *Cmd) (Result, error) {
 // Start implements Exec.
 func (r RealExec) Start(ctx context.Context, c *Cmd) (Process, error) {
 	cmd := r.command(ctx, c)
+	// A started child outlives the caller, so it must not inherit the
+	// caller's working directory: it can be a temporary dir deleted right
+	// after (Ansible's /tmp/ansible-moduletmp-*), leaving the daemon, and
+	// every process it spawns later, without a cwd (a JVM then refuses to
+	// start). Use "/", as systemd does.
+	if cmd.Dir == "" {
+		cmd.Dir = "/"
+	}
 
 	if err := cmd.Start(); err != nil {
 		return nil, err //nolint:wrapcheck // callers add the service context

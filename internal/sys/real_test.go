@@ -349,6 +349,30 @@ func TestRealExec_StartSuccessMissingAndRelease(t *testing.T) {
 	require.NoError(t, rel.Release())
 }
 
+// A started daemon must not keep the caller's cwd, which may be a temporary
+// dir deleted as soon as the caller exits (CO-4705).
+func TestRealExec_StartDefaultsWorkingDirToRoot(t *testing.T) {
+	t.Parallel()
+
+	var so bytes.Buffer
+
+	p, err := sys.RealExec{}.Start(t.Context(), &sys.Cmd{Path: "/bin/sh", Args: []string{"-c", "pwd"}, Setsid: true, Stdout: &so})
+	require.NoError(t, err)
+	require.NoError(t, p.Wait())
+	assert.Equal(t, "/\n", so.String())
+
+	so.Reset()
+
+	dir := t.TempDir()
+	p, err = sys.RealExec{}.Start(t.Context(), &sys.Cmd{Path: "/bin/sh", Args: []string{"-c", "pwd -P"}, Dir: dir, Stdout: &so})
+	require.NoError(t, err)
+	require.NoError(t, p.Wait())
+
+	want, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	assert.Equal(t, want+"\n", so.String(), "an explicit Dir is kept")
+}
+
 func TestRealExec_StartSetsidMakesChildItsOwnGroupLeader(t *testing.T) {
 	t.Parallel()
 
