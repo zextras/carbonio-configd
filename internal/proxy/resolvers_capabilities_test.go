@@ -87,7 +87,7 @@ func TestResolveIMAPCapabilities(t *testing.T) {
 		"IMAP4rev1", "ID", "LITERAL+", "SASL-IR", "IDLE", "NAMESPACE",
 		"ACL", "BINARY", "CATENATE", "CHILDREN", "CONDSTORE", "ENABLE",
 		"ESEARCH", "ESORT", "I18NLEVEL=1", "LIST-EXTENDED", "LIST-STATUS",
-		"MULTIAPPEND", "QRESYNC", "QUOTA", "RIGHTS=ektx", "SEARCHRES",
+		"MULTIAPPEND", "QRESYNC", "RIGHTS=ektx", "SEARCHRES",
 		"SORT", "THREAD=ORDEREDSUBJECT", "UIDPLUS", "UNSELECT", "WITHIN", "XLIST",
 	}
 
@@ -133,8 +133,12 @@ func TestResolveIMAPCapabilities(t *testing.T) {
 				t.Fatalf("expected []string, got %T", result)
 			}
 			if tt.expectDefaults {
-				if len(caps) != len(defaultCaps) {
-					t.Fatalf("expected %d default caps, got %d: %v", len(defaultCaps), len(caps), caps)
+				if !slices.Equal(caps, defaultCaps) {
+					t.Fatalf("expected default caps %v, got %v", defaultCaps, caps)
+				}
+				// The mailbox no longer implements RFC 2087 (CO-4098).
+				if slices.Contains(caps, "QUOTA") {
+					t.Errorf("default caps must not advertise QUOTA, got %v", caps)
 				}
 				return
 			}
