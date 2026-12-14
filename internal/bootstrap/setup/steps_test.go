@@ -44,6 +44,7 @@ func TestSteps_OrderFollowsSetupPl(t *testing.T) {
 	assert.Equal(t, []string{
 		"configLCValues", "configInitCore", "configCASetup", "configCreateCert",
 		"configInstallCertStore", "configInstallCertMTA", "configInstallCertLDAP", "configInstallCertProxy",
+		"configInstallCertTurn",
 		"configCreateServerEntry", "configSetupLdap", "configCreateServerEntry",
 		"configSaveCA", "configSaveCert", "configSetServicePorts", "zimbraPrefUseKeyboardShortcuts",
 		"zimbraPrefTimeZoneId", "configInitMta", "configSetEnabledServices", "configCreateDomain",
@@ -55,7 +56,8 @@ func TestSteps_OrderFollowsSetupPl(t *testing.T) {
 	ldap := idx("Configure LDAP")
 	assert.Less(t, idx("Set up the CA"), idx("Create SSL certificates"))
 	assert.Less(t, idx("Install LDAP SSL certificate"), idx("Update the LDAP passwords"))
-	assert.Less(t, idx("Install proxy SSL certificate"), ldap, "the certificates are deployed before LDAP is set up")
+	assert.Less(t, idx("Install proxy SSL certificate"), idx("Install TURN SSL certificate"))
+	assert.Less(t, idx("Install TURN SSL certificate"), ldap, "the certificates are deployed before LDAP is set up")
 	assert.Equal(t, ldap-1, idx("Update the LDAP passwords"), "the passwords are written right before configSetupLdap")
 	assert.Less(t, idx("Save the CA in LDAP"), idx("Start servers"), "the CA is saved in LDAP before the servers start")
 	assert.Less(t, idx("Start LDAP"), idx("Start servers"))

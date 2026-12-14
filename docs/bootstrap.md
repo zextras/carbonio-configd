@@ -776,6 +776,14 @@ Differences from the script:
 - The `no write permission` check and the `.rnd` touch are not done; `-debug`
   prints a reduced set of lines; the second `Deploy(ARRAY(...)) failed` line
   of a failed `new` is not printed.
+- The services are `ldap`, `mailboxd`, `mta`, `proxy` and `turn`. `turn`
+  (carbonio-turn-server) is copied like `proxy`, to `conf/turn.crt` and
+  `conf/turn.key`, with the same mode and owner as `conf/nginx.*`. It is in the
+  default `-deploy all`, and `viewdeployedcrt` and `checkcrtexpiration` list it.
+  The bootstrap step "Install TURN SSL certificate" (`configInstallCertTurn`)
+  and the TURN part of "Create SSL certificates" run when carbonio-turn-server
+  is installed and `conf/turn.crt` is missing, as the proxy ones do for
+  `conf/nginx.crt`.
 - `viewcrt` runs `viewstagedcrt` (the script listed it without a method).
 - `checkcrtexpiration` prints `EXPIRED!` where the script printed `0`, and the
   OK lines only when the standard input is a terminal, as in the script. A

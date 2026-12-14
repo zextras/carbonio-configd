@@ -242,6 +242,46 @@ func TestCertCreateCert_NewInstallCreatesOnceForAllPackages(t *testing.T) {
 	}, certTestCmds(fakes))
 }
 
+func TestCertCreateCert_TurnCertificateIsCreatedWhenMissing(t *testing.T) {
+	e, fakes := certTestEnv(t, certPkgTurn)
+	e.Facts.NewInstall = true
+	e.Flags.NeedNewCert = true
+
+	require.NoError(t, StepConfigCreateCert().Apply(e))
+
+	assert.Equal(t, []string{certTestCertmgr + " createcrt -new"}, certTestCmds(fakes))
+}
+
+func TestCertCreateCert_TurnCertificateIsSkippedWhenNotInstalled(t *testing.T) {
+	e, fakes := certTestEnv(t)
+	e.Facts.NewInstall = true
+	e.Flags.NeedNewCert = true
+
+	require.NoError(t, StepConfigCreateCert().Apply(e))
+
+	assert.Empty(t, certTestCmds(fakes))
+}
+
+func TestCertCreateCert_TurnCertificateIsSkippedWhenPresent(t *testing.T) {
+	e, fakes := certTestEnv(t, certPkgTurn)
+	e.Facts.NewInstall = true
+	fakes.FS.Put("/opt/zextras/conf/turn.crt", []byte("x"), 0o644)
+
+	require.NoError(t, StepConfigCreateCert().Apply(e))
+
+	assert.Empty(t, certTestCmds(fakes))
+}
+
+func TestCertCreateCert_TurnCertificateIsSkippedWhenServerCertExists(t *testing.T) {
+	e, fakes := certTestEnv(t, certPkgTurn)
+	e.Facts.NewInstall = true
+	fakes.FS.Put(certTestServer, []byte("x"), 0o644)
+
+	require.NoError(t, StepConfigCreateCert().Apply(e))
+
+	assert.Empty(t, certTestCmds(fakes))
+}
+
 func TestCertCreateCert_ExistingInstallWithValidCommercialCert(t *testing.T) {
 	e, fakes := certTestEnv(t, PkgMTA)
 	e.Flags.NeedNewCert = true // set by the CA step
@@ -337,6 +377,7 @@ func TestCertInstallCert_DoneAndDeploy(t *testing.T) {
 		{"mta", StepConfigInstallCertMTA(), PkgMTA, "/opt/zextras/conf/smtpd.key"},
 		{"ldap", StepConfigInstallCertLDAP(), "carbonio-directory-server", "/opt/zextras/conf/slapd.crt"},
 		{"proxy", StepConfigInstallCertProxy(), "carbonio-proxy", "/opt/zextras/conf/nginx.key"},
+		{"turn", StepConfigInstallCertTurn(), "carbonio-turn-server", "/opt/zextras/conf/turn.key"},
 	}
 
 	for _, tt := range tests {

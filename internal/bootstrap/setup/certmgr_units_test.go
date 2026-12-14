@@ -112,6 +112,8 @@ func TestCertParseArgs(t *testing.T) {
 			func(t *testing.T, o *certOpts) { assert.Equal(t, 3, o.Debug) }},
 		{"deploy is repeatable", []string{"deploycrt", "self", "-deploy", "ldap,mta", "-deploy", "proxy"}, true, "",
 			func(t *testing.T, o *certOpts) { assert.Equal(t, []string{"ldap", "mta", "proxy"}, o.Deploy) }},
+		{"deploy turn", []string{"deploycrt", "self", "-deploy", "turn"}, true, "",
+			func(t *testing.T, o *certOpts) { assert.Equal(t, []string{"turn"}, o.Deploy) }},
 		{"unknown option", []string{"createca", "-bogus"}, false, "Unknown option: bogus", nil},
 		{"missing value", []string{"createca", "-digest"}, false, "Option digest requires an argument", nil},
 		{"ambiguous", []string{"createca", "-n"}, false, "Option n is ambiguous", nil},

@@ -29,6 +29,7 @@ func Steps() []Step {
 		StepConfigInstallCertMTA(),
 		StepConfigInstallCertLDAP(),
 		StepConfigInstallCertProxy(),
+		StepConfigInstallCertTurn(),
 		StepConfigCreateServerEntryReplica(),
 		StepUpdatePasswordsInLocalConfig(), // start of configSetupLdap
 		StepConfigSetupLdap(),

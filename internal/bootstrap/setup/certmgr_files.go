@@ -108,6 +108,8 @@ func (p *certPaths) svcCrt(name string) string {
 		return filepath.Join(p.confDir, "smtpd.crt")
 	case certSvcProxy:
 		return filepath.Join(p.confDir, "nginx.crt")
+	case certSvcTurn:
+		return filepath.Join(p.confDir, "turn.crt")
 	default:
 		return p.mailboxdPEM
 	}

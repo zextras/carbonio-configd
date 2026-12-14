@@ -212,6 +212,10 @@ func DetectFacts(e *Env) (*Facts, error) {
 		}
 	}
 
+	if slices.Contains(installed, certPkgTurn) {
+		f.Installed[certPkgTurn] = true
+	}
+
 	if f.NewInstall {
 		for p := range f.Installed {
 			f.Enabled[p] = true

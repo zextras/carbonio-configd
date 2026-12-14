@@ -35,7 +35,7 @@ const (
 	certOptHelp     = "help"
 	certOptMan      = "man"
 	certOptDebug    = "debug"
-	certServicesRef = "[all|ldap|mailboxd|mta|proxy]"
+	certServicesRef = "[all|ldap|mailboxd|mta|proxy|turn]"
 )
 
 // certOptKinds are the kinds of every option of the script (Getopt::Long specs

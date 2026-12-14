@@ -34,8 +34,8 @@ const certSynopsis = `Usage:
       verifycrtchain <ca_chain_file> <certfile>
       verifycrtkey   <priv_key>      <certfile>
 
-      viewdeployedcrt    [all|ldap|mailboxd|mta|proxy]
-      checkcrtexpiration [all|ldap|mailboxd|mta|proxy] [-days days]
+      viewdeployedcrt    [all|ldap|mailboxd|mta|proxy|turn]
+      checkcrtexpiration [all|ldap|mailboxd|mta|proxy|turn] [-days days]
       addcacert <certfile>
       migrate
 
@@ -93,7 +93,7 @@ const certOptionsText = `Options:
         be specified as comma separate values or the -deploy argument can be
         used multiple times.
 
-        Valid services are 'all' or any of: ldap,mailboxd,mta,proxy.
+        Valid services are 'all' or any of: ldap,mailboxd,mta,proxy,turn.
 
     -subject subject
         The X.500 distinguished name (DN). The default is:
@@ -255,8 +255,8 @@ SYNOPSIS
       verifycrtchain <ca_chain_file> <certfile>
       verifycrtkey   <priv_key>      <certfile>
 
-      viewdeployedcrt    [all|ldap|mailboxd|mta|proxy]
-      checkcrtexpiration [all|ldap|mailboxd|mta|proxy] [-days days]
+      viewdeployedcrt    [all|ldap|mailboxd|mta|proxy|turn]
+      checkcrtexpiration [all|ldap|mailboxd|mta|proxy|turn] [-days days]
       addcacert <certfile>
       migrate
 
@@ -309,7 +309,7 @@ OPTIONS
         be specified as comma separate values or the -deploy argument can be
         used multiple times.
 
-        Valid services are 'all' or any of: ldap,mailboxd,mta,proxy.
+        Valid services are 'all' or any of: ldap,mailboxd,mta,proxy,turn.
 
     -subject subject
         The X.500 distinguished name (DN). The default is:
