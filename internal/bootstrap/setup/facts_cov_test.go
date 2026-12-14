@@ -108,6 +108,19 @@ func TestDetectFacts_NewInstallDpkgEnablesEveryInstalledPackage(t *testing.T) {
 	assert.Equal(t, []string{"proxy"}, f.EnabledRoles())
 }
 
+func TestDetectFacts_TurnServerIsInstalledWhenThePackageIs(t *testing.T) {
+	e, fakes, _ := testEnv(t)
+	factsCovInstall(t, &factsCovCtl{}, nil)
+	factsCovOSRelease(fakes, "ubuntu")
+	fakes.Exec.OnPath("dpkg-query", systest.Reply("carbonio-core install ok installed\ncarbonio-turn-server install ok installed\n"))
+
+	f, err := DetectFacts(e)
+	require.NoError(t, err)
+
+	assert.True(t, f.IsInstalled(certPkgTurn))
+	assert.NotContains(t, Packages, certPkgTurn)
+}
+
 func TestDetectFacts_NewInstallRPMListsNamesAndKeepsAppserverWebapp(t *testing.T) {
 	e, fakes, _ := testEnv(t)
 	factsCovInstall(t, &factsCovCtl{}, nil)

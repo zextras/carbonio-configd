@@ -31,12 +31,14 @@ const (
 	certStageInstallMTA  = "configInstallCertMTA"
 	certStageInstallLDAP = "configInstallCertLDAP"
 	certStageInstallPrxy = "configInstallCertProxy"
+	certStageInstallTurn = "configInstallCertTurn"
 )
 
 // The packages that have no Pkg constant in facts.go.
 const (
 	certPkgDirectory = "carbonio-directory-server"
 	certPkgProxy     = "carbonio-proxy"
+	certPkgTurn      = "carbonio-turn-server"
 )
 
 // certDHParamAttr is the global config attribute that names the DH parameter
@@ -287,6 +289,7 @@ func certTargets() []certTarget {
 		}},
 		{PkgMTA, "carbonio-mta", func(e *Env) string { return certFile(e, "conf", "smtpd.crt") }},
 		{certPkgProxy, certPkgProxy, func(e *Env) string { return certFile(e, "conf", "nginx.crt") }},
+		{certPkgTurn, certPkgTurn, func(e *Env) string { return certFile(e, "conf", "turn.crt") }},
 	}
 }
 
@@ -470,7 +473,7 @@ func StepConfigSaveCert() Step {
 	}
 }
 
-// certInstall describes one of the four deploy stages of configInstallCert.
+// certInstall describes one of the deploy stages of configInstallCert.
 type certInstall struct {
 	stage string
 	pkg   string
@@ -563,6 +566,17 @@ func StepConfigInstallCertProxy() Step {
 	c := certInstall{
 		stage: certStageInstallPrxy, pkg: certPkgProxy, title: "Install proxy SSL certificate",
 		have: func(e *Env) bool { return certAnyFile(e, "nginx.key", "nginx.crt") },
+	}
+
+	return c.step()
+}
+
+// StepConfigInstallCertTurn ports the carbonio-turn-server part of
+// configInstallCert.
+func StepConfigInstallCertTurn() Step {
+	c := certInstall{
+		stage: certStageInstallTurn, pkg: certPkgTurn, title: "Install TURN SSL certificate",
+		have: func(e *Env) bool { return certAnyFile(e, "turn.key", "turn.crt") },
 	}
 
 	return c.step()

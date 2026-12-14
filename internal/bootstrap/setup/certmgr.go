@@ -30,7 +30,7 @@ const (
 var certDigestRE = regexp.MustCompile(`^(?:ripemd160|sha(?:|1|224|256|384|512))`)
 
 // The services zmcertmgr deploys to or looks at.
-var certServices = []string{certSvcLDAP, certSvcMailboxd, certSvcMTA, certSvcProxy}
+var certServices = []string{certSvcLDAP, certSvcMailboxd, certSvcMTA, certSvcProxy, certSvcTurn}
 
 // Commands and services that the code refers to by name.
 const (
@@ -52,6 +52,7 @@ const (
 	certSvcMailboxd = "mailboxd"
 	certSvcMTA      = "mta"
 	certSvcProxy    = "proxy"
+	certSvcTurn     = "turn"
 )
 
 // certMgr is one run of zmcertmgr (the script's CertMgr object).

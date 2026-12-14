@@ -347,6 +347,7 @@ func TestRunRCD_CheckedCommandsPassTheirArgumentsAsArgv(t *testing.T) {
 		{"zmcertmgr deploycrt comm /opt/zextras/data/tmp/x/crt /opt/zextras/data/tmp/x/chain -allserver",
 			[]string{rcdBinDir + "zmcertmgr", "deploycrt", "comm", "/opt/zextras/data/tmp/x/crt", "/opt/zextras/data/tmp/x/chain", "-allserver"}},
 		{"zmcertmgr viewdeployedcrt ldap", []string{rcdBinDir + "zmcertmgr", "viewdeployedcrt", "ldap"}},
+		{"zmcertmgr viewdeployedcrt turn", []string{rcdBinDir + "zmcertmgr", "viewdeployedcrt", "turn"}},
 		{"zmcertmgr verifycrtchain /opt/zextras/data/tmp/ca.pem /opt/zextras/data/tmp/c.pem",
 			[]string{rcdBinDir + "zmcertmgr", "verifycrtchain", "/opt/zextras/data/tmp/ca.pem", "/opt/zextras/data/tmp/c.pem"}},
 		{"certbot certonly --agree-tos --email admin@example.com -n --keep --webroot -w /opt/zextras --cert-name a.example.com -d a.example.com -d b.example.com",

@@ -91,9 +91,9 @@ func TestRunCertMgr_UsageAndExitCodes(t *testing.T) {
 		{"bad deploy", []string{"deploycrt", "self", "-deploy", "x"}, 1, "ERROR: deploy: unknown service 'x'\n", "", "", ""},
 		// 1588, 1682: a die goes to stderr with status 255.
 		{"unknown service", []string{"viewdeployedcrt", "foo"}, 255, "",
-			"zmcertmgr: ERROR viewdeployedcrt(foo) failed:\n viewdeployedcrt [all|ldap|mailboxd|mta|proxy]: unknown service 'foo'\n", "", ""},
+			"zmcertmgr: ERROR viewdeployedcrt(foo) failed:\n viewdeployedcrt [all|ldap|mailboxd|mta|proxy|turn]: unknown service 'foo'\n", "", ""},
 		{"unknown service expiry", []string{"checkcrtexpiration", "foo"}, 255, "",
-			"checkcrtexpiration [all|ldap|mailboxd|mta|proxy]: unknown service 'foo'", "", ""},
+			"checkcrtexpiration [all|ldap|mailboxd|mta|proxy|turn]: unknown service 'foo'", "", ""},
 		// 1030: the command line refuses files for the self-signed certificate.
 		{"self with files", []string{"deploycrt", "self", "/x.crt", "/ca.crt"}, 255, "",
 			"zmcertmgr: ERROR deploycrt(self /x.crt /ca.crt) failed:\n certfile argument is not allowed for type 'self'\n", "", ""},
@@ -414,6 +414,59 @@ func TestRunCertMgr_DeployCRTSelf(t *testing.T) {
 	assert.Equal(t, h.read(cmSelfCrt), h.dir.servers[cmHost][certAttrSSLCert])
 	assert.False(t, h.fakes.FS.Exists("/opt/zextras/conf/nginx.crt"))
 	assert.Empty(t, h.remote, "only -allservers runs commands on other servers")
+}
+
+func TestRunCertMgr_DeployCRTTurnOnly(t *testing.T) {
+	h := newCMTest(t, nil)
+	h.bootstrap()
+
+	for _, f := range []string{"slapd", "smtpd", "nginx"} {
+		require.NoError(t, h.fakes.FS.Remove("/opt/zextras/conf/"+f+".crt"))
+		require.NoError(t, h.fakes.FS.Remove("/opt/zextras/conf/"+f+".key"))
+	}
+
+	out := h.ok("deploycrt", "self", "-deploy", "turn")
+
+	assert.Contains(t, out, "** Installing turn certificate '/opt/zextras/conf/turn.crt' and key '/opt/zextras/conf/turn.key'\n")
+	assert.NotContains(t, out, "nginx")
+	assert.NotContains(t, out, "keystore")
+	assert.Equal(t, h.read(cmSelfCrt), h.read("/opt/zextras/conf/turn.crt"))
+	assert.Equal(t, h.read(cmSelfKey), h.read("/opt/zextras/conf/turn.key"))
+
+	for _, f := range []string{"slapd", "smtpd", "nginx"} {
+		assert.False(t, h.fakes.FS.Exists("/opt/zextras/conf/"+f+".crt"), f)
+		assert.False(t, h.fakes.FS.Exists("/opt/zextras/conf/"+f+".key"), f)
+	}
+}
+
+func TestRunCertMgr_DeployCRTTurnHasTheModeAndOwnerOfProxy(t *testing.T) {
+	h := newCMTest(t, nil)
+	h.bootstrap()
+
+	for _, ext := range []string{".crt", ".key"} {
+		assert.Equal(t, h.mode("/opt/zextras/conf/nginx"+ext), h.mode("/opt/zextras/conf/turn"+ext), ext)
+		assert.Equal(t, uint32(0o640), h.mode("/opt/zextras/conf/turn"+ext), ext)
+
+		wantUID, wantGID, ok := h.fakes.FS.Owner("/opt/zextras/conf/nginx" + ext)
+		require.True(t, ok)
+
+		uid, gid, ok := h.fakes.FS.Owner("/opt/zextras/conf/turn" + ext)
+		require.True(t, ok)
+		assert.Equal(t, wantUID, uid, ext)
+		assert.Equal(t, wantGID, gid, ext)
+	}
+}
+
+func TestRunCertMgr_DeployCRTDefaultDeploysTurn(t *testing.T) {
+	h := newCMTest(t, nil)
+	h.ok("createca", "-new")
+
+	out := h.ok("deploycrt", "self")
+
+	assert.Contains(t, out, "** Installing proxy certificate '/opt/zextras/conf/nginx.crt' and key '/opt/zextras/conf/nginx.key'\n")
+	assert.Contains(t, out, "** Installing turn certificate '/opt/zextras/conf/turn.crt' and key '/opt/zextras/conf/turn.key'\n")
+	assert.Equal(t, h.read(cmSelfCrt), h.read("/opt/zextras/conf/turn.crt"))
+	assert.Equal(t, h.read(cmSelfKey), h.read("/opt/zextras/conf/turn.key"))
 }
 
 func TestRunCertMgr_DeployCRTAllServers(t *testing.T) {

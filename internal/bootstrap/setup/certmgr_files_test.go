@@ -77,7 +77,7 @@ func TestRunCertMgr_ViewDeployedCRT(t *testing.T) {
 	out := h.ok("viewdeployedcrt")
 	for _, svc := range []string{
 		"ldap: /opt/zextras/conf/slapd.crt", "mailboxd: /opt/zextras/mailboxd/etc/mailboxd.pem",
-		"mta: " + cmMtaCrt, "proxy: /opt/zextras/conf/nginx.crt",
+		"mta: " + cmMtaCrt, "proxy: /opt/zextras/conf/nginx.crt", "turn: /opt/zextras/conf/turn.crt",
 	} {
 		assert.Contains(t, out, "- "+svc+"\n"+cmViewSelf)
 	}
@@ -145,7 +145,8 @@ func TestRunCertMgr_CheckCRTExpiration(t *testing.T) {
 		"ldap:     notAfter=Dec 31 00:00:00 2030 GMT '/opt/zextras/conf/slapd.crt' expires outside of 30 days (OK)\n"+
 			"mailboxd: notAfter=Dec 31 00:00:00 2030 GMT '/opt/zextras/mailboxd/etc/mailboxd.pem' expires outside of 30 days (OK)\n"+
 			"mta:      notAfter=Dec 31 00:00:00 2030 GMT '"+cmMtaCrt+"' expires outside of 30 days (OK)\n"+
-			"proxy:    notAfter=Dec 31 00:00:00 2030 GMT '/opt/zextras/conf/nginx.crt' expires outside of 30 days (OK)\n",
+			"proxy:    notAfter=Dec 31 00:00:00 2030 GMT '/opt/zextras/conf/nginx.crt' expires outside of 30 days (OK)\n"+
+			"turn:     notAfter=Dec 31 00:00:00 2030 GMT '/opt/zextras/conf/turn.crt' expires outside of 30 days (OK)\n",
 		h.ok("checkcrtexpiration"))
 	assert.Equal(t, "mta: notAfter=Dec 31 00:00:00 2030 GMT '"+cmMtaCrt+"' expires outside of 30 days (OK)\n",
 		h.ok("checkcrtexpiration", "mta"), "the name is as wide as the services looked at")

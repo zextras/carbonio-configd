@@ -255,7 +255,7 @@ func rcdCertbotValid(args []string) bool {
 
 var (
 	rcdCertTypes    = []string{"self", "comm"}
-	rcdCertServices = []string{certSvcAll, certSvcLDAP, certSvcMailboxd, certSvcMTA, certSvcProxy}
+	rcdCertServices = []string{certSvcAll, certSvcLDAP, certSvcMailboxd, certSvcMTA, certSvcProxy, certSvcTurn}
 )
 
 // rcdCertOpts are the options of zmcertmgr that the callers use, by the name
