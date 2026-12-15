@@ -482,6 +482,8 @@ type certInstall struct {
 	have func(e *Env) bool
 	// restartLDAP restarts the local LDAP after the deploy.
 	restartLDAP bool
+	// extra are more arguments of deploycrt.
+	extra []string
 }
 
 func (c *certInstall) step() Step {
@@ -497,7 +499,7 @@ func (c *certInstall) step() Step {
 			return certStageDone(e, c.stage) || c.have(e), nil
 		},
 		Apply: func(e *Env) error {
-			if err := certZmcertmgr(e, "deploycrt", certType(e)); err != nil {
+			if err := certZmcertmgr(e, append([]string{"deploycrt", certType(e)}, c.extra...)...); err != nil {
 				return fmt.Errorf("installing the certificate: %w", err)
 			}
 
@@ -523,6 +525,16 @@ func certAnyFile(e *Env, names ...string) bool {
 	}
 
 	return false
+}
+
+func certAllFiles(e *Env, names ...string) bool {
+	for _, n := range names {
+		if !certIsFile(e, certFile(e, "conf", n)) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // StepConfigInstallCertStore ports the carbonio-appserver part of
@@ -576,7 +588,8 @@ func StepConfigInstallCertProxy() Step {
 func StepConfigInstallCertTurn() Step {
 	c := certInstall{
 		stage: certStageInstallTurn, pkg: certPkgTurn, title: "Install TURN SSL certificate",
-		have: func(e *Env) bool { return certAnyFile(e, "turn.key", "turn.crt") },
+		have:  func(e *Env) bool { return certAllFiles(e, "turn.key", "turn.crt") },
+		extra: []string{"-deploy", certSvcTurn, "-localonly"},
 	}
 
 	return c.step()

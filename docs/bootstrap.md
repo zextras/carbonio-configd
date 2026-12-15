@@ -780,10 +780,14 @@ Differences from the script:
   (carbonio-turn-server) is copied like `proxy`, to `conf/turn.crt` and
   `conf/turn.key`, with the same mode and owner as `conf/nginx.*`. It is in the
   default `-deploy all`, and `viewdeployedcrt` and `checkcrtexpiration` list it.
-  The bootstrap step "Install TURN SSL certificate" (`configInstallCertTurn`)
-  and the TURN part of "Create SSL certificates" run when carbonio-turn-server
-  is installed and `conf/turn.crt` is missing, as the proxy ones do for
-  `conf/nginx.crt`.
+  The TURN part of "Create SSL certificates" runs when carbonio-turn-server is
+  installed and `conf/turn.crt` is missing, as the proxy one does for
+  `conf/nginx.crt`. The step "Install TURN SSL certificate"
+  (`configInstallCertTurn`) runs when `conf/turn.crt` or `conf/turn.key` is
+  missing and deploys with `-deploy turn -localonly`: on a node that is
+  already configured the certificate type is not detected again, and a deploy
+  to all services would replace their certificates and the LDAP one with the
+  self-signed certificate.
 - `viewcrt` runs `viewstagedcrt` (the script listed it without a method).
 - `checkcrtexpiration` prints `EXPIRED!` where the script printed `0`, and the
   OK lines only when the standard input is a terminal, as in the script. A
