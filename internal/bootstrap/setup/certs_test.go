@@ -377,7 +377,6 @@ func TestCertInstallCert_DoneAndDeploy(t *testing.T) {
 		{"mta", StepConfigInstallCertMTA(), PkgMTA, "/opt/zextras/conf/smtpd.key"},
 		{"ldap", StepConfigInstallCertLDAP(), "carbonio-directory-server", "/opt/zextras/conf/slapd.crt"},
 		{"proxy", StepConfigInstallCertProxy(), "carbonio-proxy", "/opt/zextras/conf/nginx.key"},
-		{"turn", StepConfigInstallCertTurn(), "carbonio-turn-server", "/opt/zextras/conf/turn.key"},
 	}
 
 	for _, tt := range tests {
@@ -407,6 +406,27 @@ func TestCertInstallCert_DoneAndDeploy(t *testing.T) {
 			assert.Equal(t, []string{certTestCertmgr + " deploycrt comm"}, certTestCmds(fakes))
 		})
 	}
+}
+
+func TestCertInstallCertTurn_NeedsBothFilesAndDeploysTurnOnly(t *testing.T) {
+	e, fakes := certTestEnv(t, certPkgTurn)
+	step := StepConfigInstallCertTurn()
+
+	done, _ := step.Done(e)
+	assert.False(t, done, "no certificate files")
+
+	fakes.FS.Put("/opt/zextras/conf/turn.crt", []byte("x"), 0o640)
+
+	done, _ = step.Done(e)
+	assert.False(t, done, "a certificate without its key is redeployed")
+
+	fakes.FS.Put("/opt/zextras/conf/turn.key", []byte("x"), 0o640)
+
+	done, _ = step.Done(e)
+	assert.True(t, done)
+
+	require.NoError(t, step.Apply(e))
+	assert.Equal(t, []string{certTestCertmgr + " deploycrt self -deploy turn -localonly"}, certTestCmds(fakes))
 }
 
 func TestCertInstallCert_DoneByStageUnlessNewCert(t *testing.T) {
