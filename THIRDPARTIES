@@ -40,4 +40,4 @@ List of third-party dependencies grouped by their license type.
         * github.com/rivo/uniseg (v0.4.8-0.20261110175422-3a370411ca06)
         * github.com/stretchr/testify (v1.12.1)
         * github.com/xo/terminfo (v1.3.1)
-        * go.yaml.in/yaml/v3 (v3.0.5)
+        * go.yaml.in/yaml/v3 (v3.0.6)
