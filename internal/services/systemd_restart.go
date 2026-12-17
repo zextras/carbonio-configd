@@ -64,14 +64,19 @@ func (e *SystemctlCallError) Unwrap() error { return e.Err }
 //
 // The error joins an *UnresolvedServiceError for each service without units
 // and a *SystemctlCallError for each failed systemctl call, naming the
-// services that had a unit in it.
+// services that put a unit in it. A service whose unit moved to the try-restart
+// call because a RestartOnConfigChange service shares it is not named for that
+// call: retrying the RestartOnConfigChange service restarts the unit again,
+// while retrying the other one would reload its remaining units too
+// (antivirus holds carbonio-mailthreat.service next to clamd's
+// carbonio-antivirus.service).
 func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...string) error {
 	ctx = logger.ContextWithComponentOnce(ctx, serviceCliComponent)
 
 	var (
-		units, restartUnits []string
-		resolved            []resolvedService
-		errs                []error
+		units, restartUnits   []string
+		reloaders, restarters []resolvedService
+		errs                  []error
 	)
 
 	for _, name := range names {
@@ -94,11 +99,11 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 			continue
 		}
 
-		resolved = append(resolved, resolvedService{name, def.SystemdUnits})
-
 		if def.RestartOnConfigChange {
+			restarters = append(restarters, resolvedService{name, def.SystemdUnits})
 			restartUnits = appendMissing(restartUnits, def.SystemdUnits)
 		} else {
+			reloaders = append(reloaders, resolvedService{name, def.SystemdUnits})
 			units = appendMissing(units, def.SystemdUnits)
 		}
 	}
@@ -107,8 +112,8 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 	units = slices.DeleteFunc(units, func(u string) bool { return slices.Contains(restartUnits, u) })
 
 	errs = append(errs,
-		c.systemctlUnits(ctx, tryReloadOrRestartAction, resolved, units),
-		c.systemctlUnits(ctx, tryRestartAction, resolved, restartUnits))
+		c.systemctlUnits(ctx, tryReloadOrRestartAction, reloaders, units),
+		c.systemctlUnits(ctx, tryRestartAction, restarters, restartUnits))
 
 	return errors.Join(errs...)
 }
@@ -120,9 +125,7 @@ type resolvedService struct {
 	units []string
 }
 
-// servicesWithUnits returns the services with a unit among units: those a
-// systemctl call on units concerns. A service whose unit moved to the
-// try-restart call because another service shares it belongs to that call.
+// servicesWithUnits returns the services with a unit among units.
 func servicesWithUnits(resolved []resolvedService, units []string) []string {
 	var out []string
 
