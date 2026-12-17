@@ -265,30 +265,39 @@ func (p *Policy) act(ctx context.Context, reqs []request) []bool {
 }
 
 // errFor returns the part of err, the error of a shared reload, that concerns
-// service: its own *services.UnresolvedServiceError, or else the failure of the
-// systemctl call, which concerns every service whose units were in it. A
-// service configd cannot map to units ("bogus", say) thus fails alone and does
-// not hold back the reload of the others.
+// service: its own *services.UnresolvedServiceError and the failures of the
+// systemctl calls (*services.SystemctlCallError) that had its units. A
+// service configd cannot map to units ("bogus", say) thus fails alone, and a
+// failed call holds back only the services in it, not those of the other call
+// (CO-5019). An error that names no service concerns them all.
 func errFor(err error, service string) error {
-	errs := []error{err}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
+		var mine []error
+
+		for _, e := range joined.Unwrap() {
+			mine = append(mine, errFor(e, service))
+		}
+
+		return errors.Join(mine...)
 	}
 
-	var shared []error
+	var (
+		unresolved *services.UnresolvedServiceError
+		call       *services.SystemctlCallError
+	)
 
-	for _, e := range errs {
-		var unresolved *services.UnresolvedServiceError
-
-		switch {
-		case !errors.As(e, &unresolved):
-			shared = append(shared, e)
-		case strings.EqualFold(unresolved.Service, service):
-			return e
+	switch {
+	case errors.As(err, &unresolved):
+		if !strings.EqualFold(unresolved.Service, service) {
+			return nil
+		}
+	case errors.As(err, &call):
+		if !slices.ContainsFunc(call.Services, func(s string) bool { return strings.EqualFold(s, service) }) {
+			return nil
 		}
 	}
 
-	return errors.Join(shared...)
+	return err
 }
 
 // queueLegacy hands the restart to the manager; it returns true when the

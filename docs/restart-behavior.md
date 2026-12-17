@@ -196,10 +196,15 @@ the `try-reload-or-restart` one.
 
 A failing systemd action (`try-reload-or-restart`, `start`, `stop`) is carried and retried by the
 next cycles, up to 3 attempts, then dropped with an ERROR line; the units' own `Restart=` handles
-crashes. `systemctl` does not say which unit of the shared call failed, so a failed call carries
-every restart of the cycle; the units that did reload are reloaded again by the retry. A service
-configd cannot map to units (an unknown name, or no unit) fails on its own and does not hold back
-the others. Debounce applies as for legacy restarts (the action is decided once the quiet period
+crashes. A failed call carries only the restarts of the services with a unit that the `systemctl`
+output names as failed (`Unit X.service not found`, `Job for X.service failed`); when the output
+names none of the call's units, every restart with a unit in that call is carried, and the units
+that did reload are reloaded again by the retry. The services of the other call are not
+affected: a failed `try-reload-or-restart` does not restart `clamd` again, and a failed `clamd`
+restart does not reload `carbonio-mailthreat.service` again
+([CO-5019](https://zextras.atlassian.net/browse/CO-5019)). A service configd cannot map to units
+(an unknown name, or no unit) fails on its own and does not hold back the others. Debounce
+applies as for legacy restarts (the action is decided once the quiet period
 elapsed). The shared restart call runs first, then the starts and stops in plan order (sorted by
 service name), not in start order; ordering between units is systemd's (`After=`/`Requires=`).
 

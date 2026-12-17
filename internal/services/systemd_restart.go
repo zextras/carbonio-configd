@@ -37,6 +37,18 @@ func (e *UnresolvedServiceError) Error() string { return e.Err.Error() }
 
 func (e *UnresolvedServiceError) Unwrap() error { return e.Err }
 
+// SystemctlCallError is the failure of one systemctl call of
+// ServiceTryReloadOrRestart. It concerns the Services that had a unit in that
+// call only: the other call, and the services in it, are unaffected.
+type SystemctlCallError struct {
+	Services []string
+	Err      error
+}
+
+func (e *SystemctlCallError) Error() string { return e.Err.Error() }
+
+func (e *SystemctlCallError) Unwrap() error { return e.Err }
+
 // ServiceTryReloadOrRestart applies a config change to running services on a
 // systemd host with one "systemctl try-reload-or-restart <units>" for the
 // units of all of them, each unit listed once: the units that can reload do so,
@@ -51,12 +63,14 @@ func (e *UnresolvedServiceError) Unwrap() error { return e.Err }
 // directly; the caller must be in systemd mode.
 //
 // The error joins an *UnresolvedServiceError for each service without units
-// and the failure of the systemctl call, which concerns all the others.
+// and a *SystemctlCallError for each failed systemctl call, naming the
+// services that had a unit in it.
 func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...string) error {
 	ctx = logger.ContextWithComponentOnce(ctx, serviceCliComponent)
 
 	var (
 		units, restartUnits []string
+		resolved            []resolvedService
 		errs                []error
 	)
 
@@ -80,6 +94,8 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 			continue
 		}
 
+		resolved = append(resolved, resolvedService{name, def.SystemdUnits})
+
 		if def.RestartOnConfigChange {
 			restartUnits = appendMissing(restartUnits, def.SystemdUnits)
 		} else {
@@ -91,10 +107,32 @@ func (c *Controller) ServiceTryReloadOrRestart(ctx context.Context, names ...str
 	units = slices.DeleteFunc(units, func(u string) bool { return slices.Contains(restartUnits, u) })
 
 	errs = append(errs,
-		c.systemctlUnits(ctx, tryReloadOrRestartAction, names, units),
-		c.systemctlUnits(ctx, tryRestartAction, names, restartUnits))
+		c.systemctlUnits(ctx, tryReloadOrRestartAction, resolved, units),
+		c.systemctlUnits(ctx, tryRestartAction, resolved, restartUnits))
 
 	return errors.Join(errs...)
+}
+
+// resolvedService is a service of ServiceTryReloadOrRestart, under the name it
+// was requested by (an alias such as sasl included), with its units.
+type resolvedService struct {
+	name  string
+	units []string
+}
+
+// servicesWithUnits returns the services with a unit among units: those a
+// systemctl call on units concerns. A service whose unit moved to the
+// try-restart call because another service shares it belongs to that call.
+func servicesWithUnits(resolved []resolvedService, units []string) []string {
+	var out []string
+
+	for _, s := range resolved {
+		if slices.ContainsFunc(s.units, func(u string) bool { return slices.Contains(units, u) }) {
+			out = appendMissing(out, []string{s.name})
+		}
+	}
+
+	return out
 }
 
 // appendMissing appends to dst the units it does not hold yet, in order.
@@ -108,15 +146,38 @@ func appendMissing(dst, units []string) []string {
 	return dst
 }
 
-// systemctlUnits runs one systemctl call of ServiceTryReloadOrRestart; with no
-// units it does nothing.
-func (c *Controller) systemctlUnits(ctx context.Context, action string, names, units []string) error {
+// failedUnits returns the units of a failed systemctl call that its output
+// names ("Failed to try-reload-or-restart X.service: Unit X.service not
+// found.", "Job for X.service failed because ..."), in call order. A unit is
+// matched as a whole word, so carbonio-mta.service does not match
+// carbonio-postfix-mta.service.
+func failedUnits(output string, units []string) []string {
+	words := strings.FieldsFunc(output, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.@:\\", r))
+	})
+
+	// A sentence ending right after the unit name leaves its period on the word.
+	for i, w := range words {
+		words[i] = strings.TrimRight(w, ".:")
+	}
+
+	return slices.DeleteFunc(slices.Clone(units), func(u string) bool { return !slices.Contains(words, u) })
+}
+
+// systemctlUnits runs one systemctl call of ServiceTryReloadOrRestart on
+// units; with no units it does nothing. A failure is a *SystemctlCallError
+// naming the services with a unit the output reports as failed, or, when it
+// names none (systemd not booted, a timeout, an unexpected message), all the
+// services with a unit in the call.
+func (c *Controller) systemctlUnits(ctx context.Context, action string, resolved []resolvedService, units []string) error {
 	if len(units) == 0 {
 		return nil
 	}
 
+	names := servicesWithUnits(resolved, units)
+
 	if !c.systemd.IsBooted() {
-		return ErrSystemdNotBooted
+		return &SystemctlCallError{names, ErrSystemdNotBooted}
 	}
 
 	logger.InfoContext(ctx, "Reloading or restarting services via systemctl",
@@ -127,8 +188,12 @@ func (c *Controller) systemctlUnits(ctx context.Context, action string, names, u
 	// #nosec G204 — fixed binary path; the units come from the internal registry
 	output, err := sys.CombinedOutput(ctx, c.env.Exec, systemctlBin, args...)
 	if err != nil {
-		return fmt.Errorf("%s %s: %s: %w", action, strings.Join(units, " "),
-			strings.TrimSpace(string(output)), err)
+		if failed := failedUnits(string(output), units); len(failed) > 0 {
+			names = servicesWithUnits(resolved, failed)
+		}
+
+		return &SystemctlCallError{names, fmt.Errorf("%s %s: %s: %w", action, strings.Join(units, " "),
+			strings.TrimSpace(string(output)), err)}
 	}
 
 	return nil

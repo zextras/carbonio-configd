@@ -81,6 +81,95 @@ func TestServiceTryReloadOrRestart_RestartOnConfigChange(t *testing.T) {
 	}, callsWithPrefix(f, systemctlBin))
 }
 
+// TestServiceTryReloadOrRestart_CallErrorNamesItsServices pins CO-5019: a
+// failed systemctl call is reported with the services that had a unit in it,
+// under the name they were requested by, so the caller retries only those. A
+// service whose shared unit moved to the try-restart call belongs to it.
+func TestServiceTryReloadOrRestart_CallErrorNamesItsServices(t *testing.T) {
+	t.Parallel()
+
+	reg := systemdTestRegistry()
+	reg["conf-restart"] = &ServiceDef{
+		Name: "conf-restart", SystemdUnits: []string{"carbonio-b.service"}, RestartOnConfigChange: true,
+	}
+	reg["only-b"] = &ServiceDef{Name: "only-b", SystemdUnits: []string{"carbonio-b.service"}}
+
+	for _, tc := range []struct {
+		name, failing string
+		want          []string
+	}{
+		{"try-reload-or-restart fails", tryReloadOrRestartAction, []string{"single", "multi"}},
+		{"try-restart fails", tryRestartAction, []string{"multi", "conf-restart", "only-b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctl, f := newFakeController(t, WithRegistry(reg))
+			ctl.pinMode(true)
+			f.Exec.OnCmdline(systemctlBin+" "+tc.failing+" ", systest.Fail(1, "Job failed"))
+
+			err := ctl.ServiceTryReloadOrRestart(context.Background(), "single", "multi", "conf-restart", "only-b")
+
+			var call *SystemctlCallError
+
+			require.ErrorAs(t, err, &call)
+			assert.Equal(t, tc.want, call.Services)
+			assert.ErrorContains(t, err, "Job failed")
+		})
+	}
+}
+
+// TestServiceTryReloadOrRestart_CallErrorNamesTheFailedUnitsServices pins
+// CO-5019 within one call: when systemctl names the units that failed, only the
+// services with one of them are reported, so a healthy unit sharing the call
+// (carbonio-mailthreat.service) is not reloaded again by the retry. With no
+// unit named, every service of the call is.
+func TestServiceTryReloadOrRestart_CallErrorNamesTheFailedUnitsServices(t *testing.T) {
+	t.Parallel()
+
+	reg := systemdTestRegistry()
+	reg["shares-a"] = &ServiceDef{Name: "shares-a", SystemdUnits: []string{"carbonio-c.service", "carbonio-a.service"}}
+	reg["prefixed"] = &ServiceDef{Name: "prefixed", SystemdUnits: []string{"x-carbonio-single.service"}}
+
+	for _, tc := range []struct {
+		name, output string
+		want         []string
+	}{
+		{
+			"unit not found",
+			"Failed to try-reload-or-restart carbonio-b.service: Unit carbonio-b.service not found.",
+			[]string{"multi"},
+		},
+		{
+			"shared unit failed",
+			"Job for carbonio-a.service failed because the control process exited with error code.\n" +
+				"See \"systemctl status carbonio-a.service\" and \"journalctl -xeu carbonio-a.service\" for details.",
+			[]string{"multi", "shares-a"},
+		},
+		{
+			"whole unit names only",
+			"Failed to try-reload-or-restart x-carbonio-single.service: Access denied",
+			[]string{"prefixed"},
+		},
+		{"no unit named", "Job failed", []string{"single", "multi", "shares-a", "prefixed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctl, f := newFakeController(t, WithRegistry(reg))
+			ctl.pinMode(true)
+			f.Exec.OnPath(systemctlBin, systest.Fail(1, tc.output))
+
+			err := ctl.ServiceTryReloadOrRestart(context.Background(), "single", "multi", "shares-a", "prefixed")
+
+			var call *SystemctlCallError
+
+			require.ErrorAs(t, err, &call)
+			assert.Equal(t, tc.want, call.Services)
+		})
+	}
+}
+
 // TestServiceTryReloadOrRestart_ClamdIsRestarted pins that a clamd config
 // change restarts carbonio-antivirus.service: its reload (SIGUSR2) only
 // reloads the signature database and leaves clamd.conf unread.
