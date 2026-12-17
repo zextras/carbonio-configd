@@ -84,7 +84,8 @@ func TestServiceTryReloadOrRestart_RestartOnConfigChange(t *testing.T) {
 // TestServiceTryReloadOrRestart_CallErrorNamesItsServices pins CO-5019: a
 // failed systemctl call is reported with the services that had a unit in it,
 // under the name they were requested by, so the caller retries only those. A
-// service whose shared unit moved to the try-restart call belongs to it.
+// service whose unit moved to the try-restart call because a
+// RestartOnConfigChange service shares it is not named for that call.
 func TestServiceTryReloadOrRestart_CallErrorNamesItsServices(t *testing.T) {
 	t.Parallel()
 
@@ -99,7 +100,7 @@ func TestServiceTryReloadOrRestart_CallErrorNamesItsServices(t *testing.T) {
 		want          []string
 	}{
 		{"try-reload-or-restart fails", tryReloadOrRestartAction, []string{"single", "multi"}},
-		{"try-restart fails", tryRestartAction, []string{"multi", "conf-restart", "only-b"}},
+		{"try-restart fails", tryRestartAction, []string{"conf-restart"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -117,6 +118,29 @@ func TestServiceTryReloadOrRestart_CallErrorNamesItsServices(t *testing.T) {
 			assert.ErrorContains(t, err, "Job failed")
 		})
 	}
+}
+
+// TestServiceTryReloadOrRestart_FailedClamdRestartSparesMailthreat pins the
+// amavis section's RESTART antivirus amavis mta together with the antivirus
+// section's RESTART clamd: carbonio-antivirus.service moves to the try-restart
+// call, and its failure names clamd only. Naming antivirus too would retry it
+// and reload carbonio-mailthreat.service again (CO-4987, CO-5019).
+func TestServiceTryReloadOrRestart_FailedClamdRestartSparesMailthreat(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := newFakeController(t)
+	ctl.pinMode(true)
+	f.Exec.OnCmdline(systemctlBin+" "+tryRestartAction+" ", systest.Fail(1,
+		"Job for carbonio-antivirus.service failed because the control process exited with error code."))
+
+	err := ctl.ServiceTryReloadOrRestart(context.Background(), "antivirus", "amavis", "mta", "clamd")
+
+	var call *SystemctlCallError
+
+	require.ErrorAs(t, err, &call)
+	assert.Equal(t, []string{"clamd"}, call.Services)
+	assert.Equal(t, []string{systemctlBin + " " + tryRestartAction + " carbonio-antivirus.service"},
+		callsWithPrefix(f, systemctlBin+" "+tryRestartAction))
 }
 
 // TestServiceTryReloadOrRestart_CallErrorNamesTheFailedUnitsServices pins
