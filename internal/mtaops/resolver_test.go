@@ -148,20 +148,91 @@ func TestResolveValue_NilSnapshot(t *testing.T) {
 	}
 }
 
-// TestResolveValue_VAR_EmptyGlobalFallsBackToServer pins the legacy lookup
-// order: an empty global value falls through to the server config.
-func TestResolveValue_VAR_EmptyGlobalFallsBackToServer(t *testing.T) {
+// TestResolveValue_VAR_ServerOverridesGlobal pins the legacy lookUpConfig
+// order (server, then misc, then global): a per-server override (zmprov ms)
+// wins over a non-empty global value (CO-5078).
+func TestResolveValue_VAR_ServerOverridesGlobal(t *testing.T) {
 	t.Parallel()
 
-	r := NewResolver("/opt/zextras", systest.New().System())
+	const (
+		globalMaps = "proxy:ldap:/opt/zextras/conf/ldap-transport.cf"
+		serverMaps = "lmdb:/opt/zextras/conf/recipient_relay, " + globalMaps
+	)
+
+	tests := []struct {
+		name  string
+		parts snapshot.Parts
+		want  string
+	}{
+		{
+			name: "server override wins over non-empty global",
+			parts: snapshot.Parts{
+				Global: map[string]string{"zimbraMtaTransportMaps": globalMaps},
+				Server: map[string]string{"zimbraMtaTransportMaps": serverMaps},
+			},
+			want: serverMaps,
+		},
+		{
+			name: "empty global falls through to server",
+			parts: snapshot.Parts{
+				Global: map[string]string{"zimbraMtaTransportMaps": ""},
+				Server: map[string]string{"zimbraMtaTransportMaps": " " + serverMaps + " "},
+			},
+			want: serverMaps,
+		},
+		{
+			name: "misc wins over global",
+			parts: snapshot.Parts{
+				Global: map[string]string{"zimbraMtaTransportMaps": globalMaps},
+				Misc:   map[string]string{"zimbraMtaTransportMaps": serverMaps},
+			},
+			want: serverMaps,
+		},
+		{
+			name: "global used when server has no value",
+			parts: snapshot.Parts{
+				Global: map[string]string{"zimbraMtaTransportMaps": globalMaps},
+			},
+			want: globalMaps,
+		},
+	}
+
+	r := NewResolver("/opt/zextras", systest.New().System()).(*resolver)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			snap := snapshot.New(tt.parts)
+
+			got, err := r.ResolveValue(context.Background(), "VAR", "zimbraMtaTransportMaps", snap)
+			if err != nil || got != tt.want {
+				t.Errorf("ResolveValue() = %q, %v; want %q, nil", got, err, tt.want)
+			}
+
+			op, err := r.ResolvePostconfDirective(
+				context.Background(), "transport_maps", "VAR", "zimbraMtaTransportMaps", snap)
+			if err != nil || op.Value != tt.want {
+				t.Errorf("ResolvePostconfDirective() = %q, %v; want %q, nil", op.Value, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestResolveMapfileDirective_ServerOverridesGlobal asserts MAPFILE data uses
+// the same VAR precedence as legacy lookUpConfig("VAR", key).
+func TestResolveMapfileDirective_ServerOverridesGlobal(t *testing.T) {
+	t.Parallel()
+
+	r := NewResolver("/opt/zextras", systest.New().System()).(*resolver)
 	snap := snapshot.New(snapshot.Parts{
-		Global: map[string]string{"k": ""},
-		Server: map[string]string{"k": " from-server "},
+		Global: map[string]string{attrZimbraSSLDHParam: "Z2xvYmFs"},
+		Server: map[string]string{attrZimbraSSLDHParam: "c2VydmVy"},
 	})
 
-	got, err := r.ResolveValue(context.Background(), "VAR", "k", snap)
-	if err != nil || got != "from-server" {
-		t.Errorf("ResolveValue() = %q, %v; want %q, nil", got, err, "from-server")
+	op, err := r.ResolveMapfileDirective(attrZimbraSSLDHParam, false, snap)
+	if err != nil || op.Base64Data != "c2VydmVy" {
+		t.Errorf("ResolveMapfileDirective() = %q, %v; want %q, nil", op.Base64Data, err, "c2VydmVy")
 	}
 }
 
