@@ -55,14 +55,12 @@ func (r *resolver) ResolveValue(
 	}
 }
 
+// resolveVAR uses the legacy lookUpConfig precedence (server, then misc, then
+// global) so per-server overrides (zmprov ms) win over the global value.
 func (r *resolver) resolveVAR(ctx context.Context, key string, snap *snapshot.Snapshot) (string, error) {
-	value, _ := snap.Global(key)
+	value, _ := snap.Var(key)
 	if value == "" {
-		value, _ = snap.Server(key)
-	}
-
-	if value == "" {
-		logger.DebugContext(ctx, "VAR not found in global or server config", "key", key)
+		logger.DebugContext(ctx, "VAR not found in server, misc or global config", "key", key)
 
 		return "", nil
 	}
@@ -191,7 +189,7 @@ func (r *resolver) ResolveMapfileDirective(
 
 	if !isLocal {
 		// MAPFILE: Read base64-encoded data from LDAP
-		base64Data, _ := snap.Global(key)
+		base64Data, _ := snap.Var(key)
 		op.Base64Data = base64Data
 	}
 
