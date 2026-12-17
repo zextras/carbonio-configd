@@ -151,7 +151,20 @@ func TestServiceTryReloadOrRestart_CallErrorNamesTheFailedUnitsServices(t *testi
 			"Failed to try-reload-or-restart x-carbonio-single.service: Access denied",
 			[]string{"prefixed"},
 		},
+		{
+			"unit-file warning of a healthy unit",
+			"Warning: The unit file, source configuration file or drop-ins of carbonio-a.service changed on disk. " +
+				"Run 'systemctl daemon-reload' to reload units.\n" +
+				"Failed to try-reload-or-restart carbonio-b.service: Unit carbonio-b.service not found.",
+			[]string{"multi"},
+		},
 		{"no unit named", "Job failed", []string{"single", "multi", "shares-a", "prefixed"}},
+		{
+			"no unit named but a unit-file warning",
+			"Warning: The unit file, source configuration file or drop-ins of carbonio-a.service changed on disk. " +
+				"Run 'systemctl daemon-reload' to reload units.\nJob failed",
+			[]string{"single", "multi", "shares-a", "prefixed"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
