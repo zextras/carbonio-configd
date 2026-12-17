@@ -150,8 +150,13 @@ func appendMissing(dst, units []string) []string {
 // names ("Failed to try-reload-or-restart X.service: Unit X.service not
 // found.", "Job for X.service failed because ..."), in call order. A unit is
 // matched as a whole word, so carbonio-mta.service does not match
-// carbonio-postfix-mta.service.
+// carbonio-postfix-mta.service. The "Warning:" lines are left out: systemctl
+// warns about any unit whose file changed on disk, failed or not.
 func failedUnits(output string, units []string) []string {
+	output = strings.Join(slices.DeleteFunc(strings.Split(output, "\n"), func(l string) bool {
+		return strings.HasPrefix(l, "Warning:")
+	}), "\n")
+
 	words := strings.FieldsFunc(output, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.@:\\", r))
 	})
