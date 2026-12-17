@@ -32,6 +32,9 @@ type fakeSystemd struct {
 	calls   []applied
 	reloads [][]string
 	err     map[string]error
+	// batchErr is added to the error of TryReloadOrRestart, as the failures
+	// of its systemctl calls are.
+	batchErr error
 }
 
 func (f *fakeSystemd) IsSystemdMode() bool { return f.systemd }
@@ -46,7 +49,7 @@ func (f *fakeSystemd) TryReloadOrRestart(_ context.Context, services ...string) 
 		errs = append(errs, f.err[service])
 	}
 
-	return errors.Join(errs...)
+	return errors.Join(append(errs, f.batchErr)...)
 }
 
 func (f *fakeSystemd) ApplySystemd(_ context.Context, service string, action plan.Action) error {
@@ -147,14 +150,17 @@ func TestApply_Systemd_RestartsGoFirstInOneCall(t *testing.T) {
 	assert.Equal(t, applied{"amavis", plan.ActionStart}, sd.calls[len(sd.calls)-1], "starts and stops follow")
 }
 
-// TestApply_Systemd_FailedBatchIsRetriedAsAWhole pins the cost of the single
-// call: systemctl does not say which unit failed, so every restart of the
-// batch is carried, while starts and stops keep their own outcome.
-func TestApply_Systemd_FailedBatchIsRetriedAsAWhole(t *testing.T) {
+// TestApply_Systemd_FailedCallIsRetriedAsAWhole: every service a failed call
+// reports (all of the call when systemctl names no unit) is carried, while
+// starts and stops keep their own outcome.
+func TestApply_Systemd_FailedCallIsRetriedAsAWhole(t *testing.T) {
 	t.Parallel()
 
 	h, sd := newSystemdHarness(true)
-	sd.err["antispam"] = errors.New("Unit carbonio-antispam.service not found")
+	sd.batchErr = &services.SystemctlCallError{
+		Services: []string{"amavis", "antispam"},
+		Err:      errors.New("Unit carbonio-antispam.service not found"),
+	}
 
 	stop := plan.Restart{Service: "stats", Action: plan.ActionStop}
 	pl := &plan.Plan{Restarts: []plan.Restart{req("amavis"), req("antispam"), stop}}
@@ -179,6 +185,61 @@ func TestApply_Systemd_UnresolvedServiceFailsAlone(t *testing.T) {
 
 	assert.Equal(t, [][]string{{"mta", "bogus"}}, sd.reloads)
 	assert.Equal(t, []plan.Restart{req("bogus")}, carry, "only the unresolved service is retried")
+}
+
+// TestApply_Systemd_PartialFailureRetriesOnlyThatCall pins CO-5019: the
+// restarts go to two systemctl calls (try-reload-or-restart, and try-restart
+// for clamd), and a failed call holds back only its own services. A failed
+// reload must not restart clamd again (signatures reloaded, scanning down
+// meanwhile), and a failed clamd restart must not HUP mailthreat again
+// (CO-4987).
+func TestApply_Systemd_PartialFailureRetriesOnlyThatCall(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		failed []string
+	}{
+		{"reload call fails", []string{"amavis", "mta"}},
+		{"try-restart call fails", []string{"clamd"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h, sd := newSystemdHarness(true)
+			sd.batchErr = &services.SystemctlCallError{Services: tc.failed, Err: errors.New("Job failed")}
+
+			carry := h.policy.Apply(t.Context(),
+				&plan.Plan{Restarts: []plan.Restart{req("amavis"), req("clamd"), req("mta")}},
+				restart.Settings{Enabled: true})
+
+			var want []plan.Restart
+			for _, s := range tc.failed {
+				want = append(want, req(s))
+			}
+
+			assert.Equal(t, want, carry)
+		})
+	}
+}
+
+// TestApply_Systemd_UnresolvedAndCallFailure: a joined error holding an
+// unresolved service and a failed call retries the unresolved service and the
+// services of the failed call, and nothing else.
+func TestApply_Systemd_UnresolvedAndCallFailure(t *testing.T) {
+	t.Parallel()
+
+	h, sd := newSystemdHarness(true)
+	sd.batchErr = errors.Join(
+		&services.UnresolvedServiceError{Service: "bogus", Err: errors.New("unknown service: bogus")},
+		&services.SystemctlCallError{Services: []string{"MTA"}, Err: errors.New("Job failed")},
+	)
+
+	carry := h.policy.Apply(t.Context(),
+		&plan.Plan{Restarts: []plan.Restart{req("mta"), req("bogus"), req("clamd")}},
+		restart.Settings{Enabled: true})
+
+	assert.Equal(t, []plan.Restart{req("mta"), req("bogus")}, carry)
 }
 
 // TestApply_Systemd_DebouncedAndPlanRestartsShareTheCall covers a debounce
