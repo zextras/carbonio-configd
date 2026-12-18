@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/zextras/carbonio-configd/internal/logger"
 	"github.com/zextras/carbonio-configd/internal/plan"
@@ -161,7 +162,7 @@ func failedUnits(output string, units []string) []string {
 	}), "\n")
 
 	words := strings.FieldsFunc(output, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.@:\\", r))
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.@:\\", r)
 	})
 
 	// A sentence ending right after the unit name leaves its period on the word.
@@ -177,7 +178,9 @@ func failedUnits(output string, units []string) []string {
 // naming the services with a unit the output reports as failed, or, when it
 // names none (systemd not booted, a timeout, an unexpected message), all the
 // services with a unit in the call.
-func (c *Controller) systemctlUnits(ctx context.Context, action string, resolved []resolvedService, units []string) error {
+func (c *Controller) systemctlUnits(
+	ctx context.Context, action string, resolved []resolvedService, units []string,
+) error {
 	if len(units) == 0 {
 		return nil
 	}
