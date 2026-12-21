@@ -59,7 +59,7 @@ type paths struct {
 
 	mysqldSafeBin      string
 	mysqldSafeLedir    string
-	mysqldMallocLib    string
+	jemallocLib        string
 	appserverDBPidFile string
 	antispamDBPidFile  string
 
@@ -112,7 +112,7 @@ func newPaths(base, run string) paths {
 
 	p.mysqldSafeBin = p.common + "/bin/mysqld_safe"
 	p.mysqldSafeLedir = p.common + "/sbin"
-	p.mysqldMallocLib = p.common + "/lib/libjemalloc.so"
+	p.jemallocLib = p.common + "/lib/libjemalloc.so"
 	p.appserverDBPidFile = run + "/mysql.pid"
 	p.antispamDBPidFile = run + "/amavisd-mysql.pid"
 

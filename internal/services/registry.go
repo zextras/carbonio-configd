@@ -466,6 +466,8 @@ func (c *Controller) defaultRegistry() map[string]*ServiceDef {
 				Args:    c.mailboxJavaArgs,
 				Mkdirs:  []string{c.p.mailboxd + "/work/service/jsp", c.p.mailboxd + "/work"},
 				Touch:   []string{c.p.log + "/gc.log"},
+				// Same allocator as carbonio-appserver.service (CO-4807).
+				Env: []string{"LD_PRELOAD=" + c.p.jemallocLib},
 			},
 			// Start returns once the mail port accepts connections (legacy
 			// zmmailboxdctl start).
