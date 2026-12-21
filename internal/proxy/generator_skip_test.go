@@ -6,11 +6,14 @@ package proxy
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zextras/carbonio-configd/internal/config"
+	"github.com/zextras/carbonio-configd/internal/sys"
 	"github.com/zextras/carbonio-configd/internal/sys/systest"
 )
 
@@ -179,4 +182,55 @@ func TestIncludeWithMarkerLookalikeIsRewritten(t *testing.T) {
 
 	require.NoError(t, g.writeFile(context.Background(), path, []byte("same")))
 	assert.Equal(t, []string{"fs.write-atomic " + path + " mode=0640"}, f.Rec.Strings())
+}
+
+// CO-5103: WrittenFiles lists only the files a run actually rewrote, so the
+// CLI can tell the admin that nothing changed instead of claiming it
+// regenerated files whose mtime did not move.
+func TestGenerateAllReportsWrittenFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	templateDir := filepath.Join(dir, "templates")
+	includesDir := filepath.Join(dir, "includes")
+	require.NoError(t, os.MkdirAll(templateDir, 0o755))
+
+	writeTemplate := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(templateDir, name), []byte(body), 0o644))
+	}
+
+	writeTemplate("nginx.conf.a.template", "# a\n")
+	writeTemplate("nginx.conf.b.template", "# b\n")
+
+	g := &Generator{
+		env:         sys.Real(),
+		Config:      &config.Config{BaseDir: dir},
+		TemplateDir: templateDir,
+		IncludesDir: includesDir,
+		ConfDir:     dir,
+		Variables:   make(map[string]*Variable),
+	}
+
+	a := filepath.Join(includesDir, "nginx.conf.a")
+	b := filepath.Join(includesDir, "nginx.conf.b")
+
+	require.NoError(t, g.GenerateAll(context.Background()))
+	assert.ElementsMatch(t, []string{a, b}, g.WrittenFiles(), "first run writes every file")
+
+	require.NoError(t, g.GenerateAll(context.Background()))
+	assert.Empty(t, g.WrittenFiles(), "second run with no change writes nothing")
+
+	writeTemplate("nginx.conf.b.template", "# b changed\n")
+	require.NoError(t, g.GenerateAll(context.Background()))
+	assert.Equal(t, []string{b}, g.WrittenFiles(), "only the changed file is rewritten")
+}
+
+func TestWriteFileDryRunIsNotWritten(t *testing.T) {
+	t.Parallel()
+
+	g, _ := newFakeWriteGenerator()
+	g.DryRun = true
+
+	require.NoError(t, g.writeFile(context.Background(), "/inc/a.conf", []byte("x")))
+	assert.Empty(t, g.WrittenFiles())
 }

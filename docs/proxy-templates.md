@@ -348,6 +348,13 @@ template or write failure, `-f` failure, not run as `zextras` when files would b
 and only with `-f` (Java also warns without it); `-d`/`-D` list the Go variable names
 sorted by keyword.
 
+Every template is rendered on each run, but a file whose content and mode already match
+the rendered output is not rewritten, so its mtime does not change (Java rewrote every
+file). The INFO output says what happened: one `Rewrote proxy configuration file` line
+per file written, then `Proxy configuration files are generated successfully` with the
+count, or `No changes detected, proxy configuration files are already up to date` when
+no file needed to be written. File dates are not a way to tell whether generation ran.
+
 ### `configd proxy conf` (legacy `zmproxyconf`/`zmnginxconf`)
 
 Flags: `-m`/`--markers`, `-n`/`--nocomments` (alias `--no-comments`),
