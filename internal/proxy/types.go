@@ -200,6 +200,10 @@ type Generator struct {
 	// without the trailing result marker; nil when it was not rendered.
 	confBody []byte
 
+	// written lists the generated files the current GenerateAll run actually
+	// wrote; files left untouched because nothing changed are not in it.
+	written []string
+
 	// Verbose enables verbose logging output
 	Verbose bool
 

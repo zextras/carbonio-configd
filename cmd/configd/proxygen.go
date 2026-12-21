@@ -46,10 +46,27 @@ func runProxyGen(ctx context.Context, env sys.System, stdout io.Writer, o *proxy
 	}
 
 	if !o.DryRun {
-		logger.InfoContext(ctx, "Proxy configuration files are generated successfully")
+		reportWrittenFiles(ctx, gen.WrittenFiles())
 	}
 
 	return nil
+}
+
+// reportWrittenFiles tells the admin which files the run rewrote. Files whose
+// content and mode already match are not rewritten (their mtime stays), so a
+// run that changed nothing says so instead of claiming a regeneration.
+func reportWrittenFiles(ctx context.Context, written []string) {
+	if len(written) == 0 {
+		logger.InfoContext(ctx, "No changes detected, proxy configuration files are already up to date")
+
+		return
+	}
+
+	for _, path := range written {
+		logger.InfoContext(ctx, "Rewrote proxy configuration file", "path", path)
+	}
+
+	logger.InfoContext(ctx, "Proxy configuration files are generated successfully", "rewritten", len(written))
 }
 
 func proxySettings(o *proxy.GenOptions) *proxygen.Settings {

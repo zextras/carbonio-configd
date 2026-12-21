@@ -147,6 +147,7 @@ func (g *Generator) GenerateAll(ctx context.Context) error {
 
 	startTime := time.Now()
 	g.confBody = nil
+	g.written = nil
 
 	logger.DebugContext(ctx, "Starting nginx proxy configuration generation")
 
@@ -587,11 +588,20 @@ func (g *Generator) writeFile(ctx context.Context, path string, content []byte) 
 		return fmt.Errorf("failed to write file %s: %w", path, err)
 	}
 
+	g.written = append(g.written, path)
+
 	logger.DebugContext(ctx, "Wrote file",
 		"byte_count", len(content),
 		"path", path)
 
 	return nil
+}
+
+// WrittenFiles returns the generated files the last GenerateAll run wrote, in
+// generation order. A file whose content and mode already matched is skipped by
+// writeFile and is not listed, so an empty result means nothing changed.
+func (g *Generator) WrittenFiles() []string {
+	return g.written
 }
 
 // isUnchanged reports whether path is a regular file (a symlink is never
