@@ -140,7 +140,7 @@ func (c *Controller) spawnMysqldSafe(ctx context.Context, name, defaultsFile, er
 	}
 
 	args = append(args,
-		"--malloc-lib="+c.p.mysqldMallocLib,
+		"--malloc-lib="+c.p.jemallocLib,
 		"--ledir="+c.p.mysqldSafeLedir,
 	)
 

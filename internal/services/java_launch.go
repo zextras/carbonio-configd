@@ -62,21 +62,22 @@ func (c *Controller) startJava(ctx context.Context, def *ServiceDef) error {
 		}
 	}
 
-	if err := c.startJavaDetached(ctx, spec.Label, javaBin, spec.LogFile, args); err != nil {
+	if err := c.startJavaDetached(ctx, spec.Label, javaBin, spec.LogFile, args, spec.Env); err != nil {
 		return err
 	}
 
 	return c.awaitReady(ctx, def, nil)
 }
 
-// startJavaDetached builds and starts javaBin with args as a fully detached,
-// fire-and-forget child: stdout/stderr go to logFile, it gets its own
-// session (Setsid), and the process handle is released right
-// after Start. Release is right for every JVM service: nothing ever calls
-// cmd.Wait() on the child, so nothing needs the handle once it's launched;
-// the process is reaped by init once configd's own process exits.
+// startJavaDetached builds and starts javaBin with args and env (layered over
+// the inherited environment) as a fully detached, fire-and-forget child:
+// stdout/stderr go to logFile, it gets its own session (Setsid), and the
+// process handle is released right after Start. Release is right for every
+// JVM service: nothing ever calls cmd.Wait() on the child, so nothing needs
+// the handle once it's launched; the process is reaped by init once configd's
+// own process exits.
 func (c *Controller) startJavaDetached(
-	ctx context.Context, label, javaBin, logFile string, args []string,
+	ctx context.Context, label, javaBin, logFile string, args, env []string,
 ) error {
 	logFd, err := c.openLogFile(logFile)
 	if err != nil {
@@ -90,6 +91,7 @@ func (c *Controller) startJavaDetached(
 	proc, err := c.env.Exec.Start(ctx, &sys.Cmd{
 		Path:   javaBin,
 		Args:   args,
+		Env:    env,
 		Stdout: logFd,
 		Stderr: logFd,
 		Setsid: true,
@@ -146,13 +148,16 @@ func withoutPreviewArgs(opts []string) []string {
 	return out
 }
 
+// mailboxJavaArgs builds the mailboxd JVM arguments. Mirrors the ExecStart of
+// carbonio-appserver.service (CO-4807): no -Xms, so G1 can shrink the heap
+// (an admin can still pin it in mailboxd_java_options), and a periodic G1
+// collection that returns unused heap to the OS.
 func (c *Controller) mailboxJavaArgs(lc map[string]string) []string {
-	javaXms := lc["mailboxd_java_heap_size"]
-	if javaXms == "" {
-		javaXms = "512"
+	javaXmx := lc["mailboxd_java_heap_size"]
+	if javaXmx == "" {
+		javaXmx = "512"
 	}
 
-	javaXmx := javaXms
 	javaOpts := lc["mailboxd_java_options"]
 	javaOpts = strings.ReplaceAll(javaOpts,
 		"-Xlog:gc*=info,safepoint=info:file="+c.p.log+"/gc.log:time:filecount=20,filesize=10m", "")
@@ -185,8 +190,8 @@ func (c *Controller) mailboxJavaArgs(lc map[string]string) []string {
 	args = append(args, withoutPreviewArgs(strings.Fields(javaOpts))...)
 
 	return append(args,
-		"-Xms"+javaXms+"m",
 		"-Xmx"+javaXmx+"m",
+		"-XX:G1PeriodicGCInterval=60000",
 		"-Djava.io.tmpdir="+c.p.mailboxd+"/work",
 		"-Djava.library.path="+c.p.lib,
 		"-Dzimbra.config="+c.p.conf+"/localconfig.xml",

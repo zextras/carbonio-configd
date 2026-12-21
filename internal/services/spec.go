@@ -48,6 +48,8 @@ type JavaSpec struct {
 	LogFile string
 	// Args builds the complete java argument list from localconfig.
 	Args func(lc map[string]string) []string
+	// Env holds NAME=value pairs layered over the inherited environment.
+	Env []string
 	// Mkdirs are directories created (best effort, 0755) before the launch.
 	Mkdirs []string
 	// Touch are files pre-created (0640) when missing, so the JVM, which only

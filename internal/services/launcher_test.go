@@ -110,9 +110,13 @@ func TestMailboxJavaArgs_DefaultHeapAndStack(t *testing.T) {
 	lc := map[string]string{}
 	args := ctl.mailboxJavaArgs(lc)
 
-	// Must contain -Xms512m and -Xmx512m defaults.
-	assertContains(t, args, "-Xms512m")
+	// -Xmx512m default, no -Xms, periodic G1 collection (CO-4807).
 	assertContains(t, args, "-Xmx512m")
+	assertContains(t, args, "-XX:G1PeriodicGCInterval=60000")
+
+	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-Xms") }) {
+		t.Errorf("expected no -Xms, got %v", args)
+	}
 
 	// Must contain default thread stack
 	assertContainsPrefix(t, args, "-Xss")
@@ -132,7 +136,6 @@ func TestMailboxJavaArgs_CustomHeap(t *testing.T) {
 		"mailboxd_java_heap_size": "2048",
 	}
 	args := ctl.mailboxJavaArgs(lc)
-	assertContains(t, args, "-Xms2048m")
 	assertContains(t, args, "-Xmx2048m")
 }
 

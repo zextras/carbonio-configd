@@ -418,6 +418,21 @@ func TestMailboxCustomStart_JVMOnlyThenReady(t *testing.T) {
 	}
 }
 
+// TestMailboxCustomStart_PreloadsJemalloc: the legacy launch preloads jemalloc
+// like carbonio-appserver.service (CO-4807).
+func TestMailboxCustomStart_PreloadsJemalloc(t *testing.T) {
+	t.Parallel()
+
+	ctl, f := mailboxStartController(t)
+	ctl.mailboxReady = func(context.Context, map[string]string) error { return nil }
+
+	require.NoError(t, ctl.startJava(context.Background(), ctl.registry[svcMailbox]))
+
+	calls := f.Exec.Calls()
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0].Env, "LD_PRELOAD="+ctl.p.common+"/lib/libjemalloc.so")
+}
+
 func TestMailboxCustomStart_ReadyFailureIsReturned(t *testing.T) {
 	t.Parallel()
 
